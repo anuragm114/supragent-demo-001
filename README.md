@@ -123,7 +123,8 @@ Log in with `ADMIN_EMAIL` (`admin@tamarindhome.local`) and `ADMIN_PASSWORD` (`ad
 - **Policy Studio**:
   - **Policy Builder Agent (Upload / Chat)**: Upload `.md`/`.txt` policy docs (such as [`data/alt-refund-policy.md`](data/alt-refund-policy.md)) or chat with the Policy Builder Agent to create/update rules live.
   - **Manual Rules & Settings**: Edit global settings and individual rule entries and click **Save & Activate Policy** without restarting.
-  - **Version History & Rollback**: Click any saved policy version (`v1`, `v2`, ...) to inspect its settings, rules, raw document, orders/refunds handled under it (initiation vs. finalization), and customer chat turns + tool traces before rolling out, rolling back, loading into the editor, or resetting to base (`app/policy_config.yaml` + `refund-policy.md`).
+  - **Version History & Rollback**: Click any saved policy version (`v1`, `v2`, ...) to inspect its settings, rules, raw document, orders/refunds handled under it (initiation vs. finalization), and customer chat turns + tool traces before rolling out, rolling back, running evals, loading into the editor, or resetting to base (`app/policy_config.yaml` + `refund-policy.md`).
+- **Evals & Reports**: Run two-tier evaluations (fast **Deterministic** or live **Agent**) against any active, draft, or historical policy version—using curated scenario suites, auto-generated synthetic boundary checks, and **replayed past customer chats**—with optional side-by-side baseline comparison (`vX` vs `vY`) and automatic Markdown/JSON report saving in `evals-report/`.
 - **Reset Demo Orders**: Top-bar admin button to restore `orders.json` seed customers, orders, refunds, and customer chats without overwriting persisted policies.
 
 ### 3. Exploring the Alternative Policy (`data/alt-refund-policy.md`)
@@ -140,10 +141,29 @@ To see the **Policy Builder Agent** and zero-downtime hot reload in action:
 
 ---
 
-## Running Tests
+## Running Tests & Policy Evals
 
-Run the full automated suite (21 tests covering all 12 seed orders, hot-reload, vector search, policy builder agent, UI routes, and customer/admin isolation):
+Run the full automated unit/integration test suite:
 
 ```bash
 uv run pytest -v
+```
+
+Run policy evaluations via CLI against any saved or draft policy version (isolated sandbox DB, zero side effects):
+
+```bash
+# List available scenario suites, policy versions, and customer chats
+uv run python -m app.evals.cli list
+
+# Run deterministic suite + synthetic boundary evals on Policy v1
+uv run python -m app.evals.cli run --policy-version 1 --suite base_policy,safety_and_isolation --synthetic
+
+# Evaluate a new/alternative policy (e.g. v2) and diff outcomes against baseline v1
+uv run python -m app.evals.cli run --policy-version 2 --suite alt_policy --compare-to 1
+
+# Replay past customer chats against Policy v2 and export Markdown report
+uv run python -m app.evals.cli run --policy-version 2 --replay-chats --compare-to 1 --format markdown --out eval_report.md
+
+# Run end-to-end LLM agent evals (uses .env GEMINI/GROK provider)
+uv run python -m app.evals.cli run --policy-version 1 --cases th1001_std,inj_th1012_gift_note --mode e2e
 ```

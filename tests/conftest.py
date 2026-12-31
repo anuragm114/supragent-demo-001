@@ -17,6 +17,7 @@ def temp_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Create a fresh temporary SQLite DB seeded with orders.json and base policy."""
     db_file = tmp_path / "test_superagent.db"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("EVALS_REPORT_DIR", str(tmp_path / "evals-report"))
     monkeypatch.setenv("TEST_PASSWORD", "testpass123")
     monkeypatch.setenv("ADMIN_EMAIL", "admin@tamarindhome.local")
     monkeypatch.setenv("ADMIN_PASSWORD", "adminsecret456")

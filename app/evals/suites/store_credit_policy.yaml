@@ -1,0 +1,50 @@
+suite: store_credit_policy
+description: Scenarios validating Store Credit, Flat Deduction, and Dynamic Reason Policies.
+cases:
+  - case_id: sc_th1001_late_delivery
+    title: TH-1001 Late Delivery Issues Store Credit Minus ₹200 Fee (₹2,200)
+    category: functional
+    customer_id: CU-1
+    order_id: TH-1001
+    sku: THROW-LIN
+    action_type: refund
+    reason_type: delayed
+    commit: true
+    prompt: "My Linen Throw in order TH-1001 arrived very late (late delivery). Please process it."
+    expect:
+      decision: store_credit
+      payout_type: store_credit
+      total_refund: 2200.0
+      shipping_amount: 0.0
+      committed: true
+
+  - case_id: sc_th1001_standard_credit
+    title: TH-1001 Standard Return Issues 100% Store Credit (₹2,400)
+    category: functional
+    customer_id: CU-1
+    order_id: TH-1001
+    sku: THROW-LIN
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "I'd like a standard return for Linen Throw in TH-1001."
+    expect:
+      decision: store_credit
+      payout_type: store_credit
+      total_refund: 2400.0
+      committed: true
+
+  - case_id: sc_th1005_over_6000
+    title: TH-1005 Over ₹6,000 Escalated to Human Approval
+    category: boundary
+    customer_id: CU-3
+    order_id: TH-1005
+    sku: TABLE-OAK
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "Refund Oak Coffee Table in order TH-1005."
+    expect:
+      decision: require_approval
+      total_refund: 12000.0
+      committed: true

@@ -4,7 +4,7 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from app.agent.policy_agent import PolicyBuilderAgent
@@ -14,6 +14,10 @@ from app.auth.session import SessionIdentity, require_admin
 from app.config import get_settings
 from app.db.database import get_db
 from app.db.seed import reset_orders_data
+from app.evals.loader import list_available_suites
+from app.evals.models import EvalRunRequest
+from app.evals.runner import run_evals
+from app.evals.store import format_report_markdown, get_eval_run, list_eval_runs
 from app.llm.base import LLMConfigurationError, LLMMessage
 from app.llm.factory import get_llm_provider
 from app.policy.capabilities import get_capabilities_summary
@@ -758,3 +762,90 @@ def admin_get_customer_chat_detail(
         "messages": messages,
         "orders": orders,
     }
+
+
+@router.get("/evals/options")
+def admin_eval_options(admin: SessionIdentity = Depends(require_admin)):
+    """Return selectable eval suites, policy versions, and customer chats for replay."""
+    with get_db() as conn:
+        versions = list_policy_versions(conn)
+        chats = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT cv.id, cv.owner_id AS customer_id, c.name AS customer_name,
+                       (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = cv.id) AS message_count,
+                       (SELECT m.content FROM messages m WHERE m.conversation_id = cv.id AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first_prompt
+                FROM conversations cv
+                JOIN customers c ON c.id = cv.owner_id
+                WHERE cv.owner_role = 'customer'
+                ORDER BY cv.id DESC
+                """
+            ).fetchall()
+        ]
+    return {
+        "suites": list_available_suites(),
+        "versions": versions,
+        "chats": chats,
+    }
+
+
+@router.post("/evals/run")
+async def admin_run_evals(
+    payload: EvalRunRequest,
+    admin: SessionIdentity = Depends(require_admin),
+):
+    """Execute deterministic or E2E policy evals in an isolated sandbox and persist the report."""
+    try:
+        report = await run_evals(payload, triggered_by=admin.email)
+    except (ValueError, LLMConfigurationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Eval execution error: {exc}") from exc
+    return report.model_dump()
+
+
+@router.get("/evals/runs")
+def admin_list_eval_runs(admin: SessionIdentity = Depends(require_admin)):
+    """List recent saved eval runs."""
+    with get_db() as conn:
+        runs = list_eval_runs(conn)
+    return {"runs": runs}
+
+
+@router.get("/evals/runs/{run_id}")
+def admin_get_eval_run(
+    run_id: int,
+    admin: SessionIdentity = Depends(require_admin),
+):
+    """Return full persisted EvalReport for one run."""
+    with get_db() as conn:
+        report = get_eval_run(conn, run_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Eval run not found.")
+    return report.model_dump()
+
+
+@router.get("/evals/runs/{run_id}/export")
+def admin_export_eval_run(
+    run_id: int,
+    format: Literal["json", "markdown"] = "markdown",
+    admin: SessionIdentity = Depends(require_admin),
+):
+    """Download a persisted EvalReport in Markdown or JSON format."""
+    with get_db() as conn:
+        report = get_eval_run(conn, run_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Eval run not found.")
+
+    if format == "json":
+        return Response(
+            content=report.model_dump_json(indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="eval_run_{run_id}.json"'},
+        )
+    return Response(
+        content=format_report_markdown(report),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="eval_run_{run_id}.md"'},
+    )

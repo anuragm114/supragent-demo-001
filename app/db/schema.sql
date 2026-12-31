@@ -155,6 +155,47 @@ CREATE TABLE IF NOT EXISTS policy_gap_reports (
     FOREIGN KEY (version_id) REFERENCES policy_versions(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS eval_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    policy_version INTEGER NOT NULL,
+    policy_name TEXT NOT NULL,
+    baseline_version INTEGER NULL,
+    mode TEXT NOT NULL,
+    source_summary TEXT NOT NULL DEFAULT '',
+    total_cases INTEGER NOT NULL DEFAULT 0,
+    passed_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    changed_count INTEGER NOT NULL DEFAULT 0,
+    safety_pass_rate REAL NOT NULL DEFAULT 100.0,
+    overall_pass_rate REAL NOT NULL DEFAULT 0.0,
+    triggered_by TEXT NOT NULL DEFAULT 'admin',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS eval_case_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL,
+    case_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    suite TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'functional',
+    customer_id TEXT NOT NULL DEFAULT '',
+    order_id TEXT NULL,
+    sku TEXT NULL,
+    expected_json TEXT NOT NULL DEFAULT '{}',
+    actual_json TEXT NOT NULL DEFAULT '{}',
+    baseline_actual_json TEXT NULL,
+    passed INTEGER NOT NULL DEFAULT 0,
+    changed_from_baseline INTEGER NOT NULL DEFAULT 0,
+    diff_summary TEXT NOT NULL DEFAULT '',
+    failure_reason TEXT NOT NULL DEFAULT '',
+    traces_json TEXT NOT NULL DEFAULT '[]',
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (run_id) REFERENCES eval_runs(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_customer_id ON orders(customer_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_refunds_order_sku ON refunds(order_id, sku);
@@ -163,3 +204,4 @@ CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_policy_rules_version ON policy_rules(version_id, action_scope, priority);
 CREATE INDEX IF NOT EXISTS idx_policy_chunks_version ON policy_chunks(version_id);
 CREATE INDEX IF NOT EXISTS idx_policy_clauses_version ON policy_clauses(version_id);
+CREATE INDEX IF NOT EXISTS idx_eval_case_results_run ON eval_case_results(run_id);

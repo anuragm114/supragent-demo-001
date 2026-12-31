@@ -32,9 +32,14 @@ A fast, self-contained guide to running and testing the **Tamarind Home Refund P
   ```bash
   uv run python -m app.main
   ```
-- **Run the automated test suite (25 tests)**:
+- **Run the automated test suite**:
   ```bash
   uv run pytest -v
+  ```
+- **Run policy evaluations from CLI** (deterministic suites, synthetic boundary tests, and past-chat replay; saved automatically to `evals-report/`):
+  ```bash
+  uv run python -m app.evals.cli list
+  uv run python -m app.evals.cli run --policy-version 1 --suite base_policy,safety_and_isolation --synthetic
   ```
 
 ---
@@ -58,8 +63,8 @@ A fast, self-contained guide to running and testing the **Tamarind Home Refund P
 2. **Human Approval & Live Notifications (`> ₹5,000`)**:
    - Log in as `shabnam@example.com` (`CU-3`) and request a refund for `TH-1005` (`₹12,000`).
    - Open `/admin` — live polling pings the Admin Console with the pending approval; approve it under **Refund Approvals** and watch Shabnam's customer chat receive the approval notification ping.
-3. **Admin Oversight (`/admin`)**:
-   - Explore **Bird's-Eye Overview**, **Customer Chats** (with full tool traces), and **Policy Studio -> Version History & Rollback** (shows orders, refunds, and chat turns handled per policy version).
+3. **Admin Oversight & Evals (`/admin`)**:
+   - Explore **Bird's-Eye Overview**, **Customer Chats** (with full tool traces), **Policy Studio -> Version History & Rollback**, and **Evals & Reports** (run suites, synthetic boundary cases, or past-chat replays against any active/draft policy and compare against a baseline).
 4. **Hot-Swap Policies Without Restarting**:
    - In `/admin` -> **Policy Studio -> Policy Builder Agent**, upload [`data/alt-refund-policy.md`](data/alt-refund-policy.md) or [`data/alt-store-credit-and-gaps-policy.md`](data/alt-store-credit-and-gaps-policy.md) to test live policy switching and capability gap reporting.
    - Use **Reset Policy to Base** and **Reset Demo Orders** in `/admin` anytime to restore the initial dataset.
@@ -69,6 +74,7 @@ A fast, self-contained guide to running and testing the **Tamarind Home Refund P
 ## 5. Reference Docs & Scenario Guides (Relative Paths)
 
 - Full scenario walkthroughs (step-by-step prompts & expected outputs): [`docs-plans/policy-test-scenarios.md`](docs-plans/policy-test-scenarios.md)
+- Evals methodology & CLI/Admin runner plan: [`docs-plans/evals-methodology-and-runner-plan.md`](docs-plans/evals-methodology-and-runner-plan.md)
 - Base store policy & sample order data: [`refund-policy.md`](refund-policy.md) and [`orders.json`](orders.json)
 - Alternative test policies for upload: [`data/alt-refund-policy.md`](data/alt-refund-policy.md) and [`data/alt-store-credit-and-gaps-policy.md`](data/alt-store-credit-and-gaps-policy.md)
 - Full technical documentation: [`README.md`](README.md)

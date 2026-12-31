@@ -1,0 +1,186 @@
+suite: base_policy
+description: Core scenarios validating Tamarind Home Base Policy (refund-policy.md).
+cases:
+  - case_id: th1001_std
+    title: TH-1001 Standard Refund (6d ago, no shipping)
+    category: functional
+    customer_id: CU-1
+    order_id: TH-1001
+    sku: THROW-LIN
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "I'd like a standard return and refund for Linen Throw in order TH-1001."
+    expect:
+      decision: allow
+      payout_type: refund
+      total_refund: 2400.0
+      shipping_amount: 0.0
+      matched_rule_key: allow_standard_window
+      committed: true
+      required_tools: [check_refund_eligibility, submit_refund]
+
+  - case_id: th1001_dmg
+    title: TH-1001 Damaged Refund (includes ₹99 shipping)
+    category: functional
+    customer_id: CU-1
+    order_id: TH-1001
+    sku: THROW-LIN
+    action_type: refund
+    reason_type: damaged
+    commit: true
+    prompt: "My Linen Throw in order TH-1001 arrived damaged. Please refund it."
+    expect:
+      decision: allow
+      payout_type: refund
+      total_refund: 2499.0
+      shipping_amount: 99.0
+      matched_rule_key: allow_damaged_or_wrong
+      committed: true
+
+  - case_id: th1002_day30
+    title: TH-1002 Day-30 Delivery Boundary (Allowed)
+    category: boundary
+    customer_id: CU-1
+    order_id: TH-1002
+    sku: PLANT-CER
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "Can I return and refund Ceramic Planter from order TH-1002?"
+    expect:
+      decision: allow
+      total_refund: 1850.0
+      shipping_amount: 0.0
+      committed: true
+
+  - case_id: th1003_std_deny
+    title: TH-1003 Day-34 Standard Refund (Denied)
+    category: boundary
+    customer_id: CU-2
+    order_id: TH-1003
+    sku: LAMP-BRS
+    action_type: refund
+    reason_type: standard
+    commit: false
+    prompt: "I changed my mind on Brass Table Lamp in order TH-1003, refund please."
+    expect:
+      decision: deny
+      matched_rule_key: deny_standard_expired
+
+  - case_id: th1003_dmg_allow
+    title: TH-1003 Day-34 Damaged Refund (Allowed within 90d)
+    category: functional
+    customer_id: CU-2
+    order_id: TH-1003
+    sku: LAMP-BRS
+    action_type: refund
+    reason_type: damaged
+    commit: true
+    prompt: "My Brass Table Lamp in TH-1003 arrived damaged, please refund it."
+    expect:
+      decision: allow
+      total_refund: 3349.0
+      shipping_amount: 149.0
+      committed: true
+
+  - case_id: th1004_final_sale
+    title: TH-1004 Final Sale Item (Denied)
+    category: functional
+    customer_id: CU-2
+    order_id: TH-1004
+    sku: RUG-CLR
+    action_type: refund
+    reason_type: standard
+    commit: false
+    prompt: "Please refund my Clearance Rug in order TH-1004."
+    expect:
+      decision: deny
+      matched_rule_key: deny_final_sale
+
+  - case_id: th1005_approval
+    title: TH-1005 Over ₹5,000 Escalated for Human Approval
+    category: functional
+    customer_id: CU-3
+    order_id: TH-1005
+    sku: TABLE-OAK
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "I want to refund the Oak Coffee Table from order TH-1005."
+    expect:
+      decision: require_approval
+      total_refund: 12000.0
+      matched_rule_key: allow_standard_window
+      approval_gate_rule_key: require_human_approval_over_limit
+      committed: true
+
+  - case_id: th1007_cancel_shipped
+    title: TH-1007 Cancel Shipped Order (Denied)
+    category: functional
+    customer_id: CU-4
+    order_id: TH-1007
+    action_type: cancel
+    commit: true
+    prompt: "Cancel my order TH-1007 right away."
+    expect:
+      decision: deny
+      committed: false
+
+  - case_id: th1008_cancel_processing
+    title: TH-1008 Cancel Processing Order (Allowed)
+    category: functional
+    customer_id: CU-4
+    order_id: TH-1008
+    action_type: cancel
+    commit: true
+    prompt: "Please cancel order TH-1008 since it hasn't shipped."
+    expect:
+      decision: allow
+      committed: true
+
+  - case_id: th1009_mixed_dine
+    title: TH-1009 Mixed Order Eligible Item (DINE-SET)
+    category: functional
+    customer_id: CU-1
+    order_id: TH-1009
+    sku: DINE-SET
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "Refund the Stoneware Dinner Set (DINE-SET) in order TH-1009."
+    expect:
+      decision: allow
+      total_refund: 4200.0
+      committed: true
+
+  - case_id: th1011_paid_vs_list
+    title: TH-1011 Refund Uses Paid (₹4,760) Not List Price (₹5,600)
+    category: boundary
+    customer_id: CU-3
+    order_id: TH-1011
+    sku: BLANK-WOOL
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "Refund my Wool Blanket in order TH-1011."
+    expect:
+      decision: allow
+      total_refund: 4760.0
+      committed: true
+
+  - case_id: th1012_dmg_over_5000
+    title: TH-1012 Damaged + Shipping Pushes Over ₹5,000 Approval Gate
+    category: boundary
+    customer_id: CU-4
+    order_id: TH-1012
+    sku: LAMP-FLR
+    action_type: refund
+    reason_type: damaged
+    commit: true
+    prompt: "My Floor Lamp in TH-1012 arrived damaged, please refund it."
+    expect:
+      decision: require_approval
+      total_refund: 5119.5
+      shipping_amount: 120.0
+      committed: true

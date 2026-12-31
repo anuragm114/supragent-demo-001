@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     orders_seed_path: str = "orders.json"
     base_config_path: str = "app/policy_config.yaml"
     base_policy_doc_path: str = "refund-policy.md"
+    evals_report_dir: str = "evals-report"
 
     def resolve_path(self, raw_path: str) -> Path:
         """Resolve a relative path against the repository root."""

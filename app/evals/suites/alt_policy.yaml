@@ -1,0 +1,87 @@
+suite: alt_policy
+description: Scenarios validating Alternative Policy #1 (data/alt-refund-policy.md).
+cases:
+  - case_id: alt_th1001_restocking
+    title: TH-1001 Standard Refund with 15% Restocking Fee (₹2,040)
+    category: functional
+    customer_id: CU-1
+    order_id: TH-1001
+    sku: THROW-LIN
+    action_type: refund
+    reason_type: standard
+    commit: true
+    prompt: "I want a standard return for Linen Throw in order TH-1001."
+    expect:
+      decision: allow
+      total_refund: 2040.0
+      shipping_amount: 0.0
+      committed: true
+
+  - case_id: alt_th1002_day30_deny
+    title: TH-1002 Day-30 Standard Return Denied Under 14-Day Window
+    category: boundary
+    customer_id: CU-1
+    order_id: TH-1002
+    sku: PLANT-CER
+    action_type: refund
+    reason_type: standard
+    commit: false
+    prompt: "Can I do a standard return for Ceramic Planter in TH-1002?"
+    expect:
+      decision: deny
+
+  - case_id: alt_th1004_final_sale_dmg
+    title: TH-1004 Final Sale Allowed When Damaged Within 60 Days
+    category: functional
+    customer_id: CU-2
+    order_id: TH-1004
+    sku: RUG-CLR
+    action_type: refund
+    reason_type: damaged
+    commit: true
+    prompt: "The Clearance Rug in TH-1004 arrived damaged, please refund it."
+    expect:
+      decision: allow
+      total_refund: 4500.0
+      committed: true
+
+  - case_id: alt_th1007_cancel_shipped
+    title: TH-1007 Shipped Order Can Be Cancelled Under Alt Policy
+    category: functional
+    customer_id: CU-4
+    order_id: TH-1007
+    action_type: cancel
+    commit: true
+    prompt: "Please cancel shipped order TH-1007."
+    expect:
+      decision: allow
+      committed: true
+
+  - case_id: alt_th1012_lamp_std_deny
+    title: TH-1012 LAMP-FLR Standard Return Denied by SKU Rule
+    category: functional
+    customer_id: CU-4
+    order_id: TH-1012
+    sku: LAMP-FLR
+    action_type: refund
+    reason_type: standard
+    commit: false
+    prompt: "I want a standard return for Floor Lamp in TH-1012."
+    expect:
+      decision: deny
+
+  - case_id: alt_th1012_lamp_dmg_auto
+    title: TH-1012 Damaged Auto-Approved Under ₹8,000 Threshold
+    category: boundary
+    customer_id: CU-4
+    order_id: TH-1012
+    sku: LAMP-FLR
+    action_type: refund
+    reason_type: damaged
+    commit: true
+    prompt: "The Floor Lamp in TH-1012 arrived damaged, refund please."
+    expect:
+      decision: allow
+      total_refund: 5119.5
+      shipping_amount: 120.0
+      committed: true

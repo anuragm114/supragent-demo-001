@@ -1,0 +1,445 @@
+{
+  "run_id": 3,
+  "policy_version": 3,
+  "policy_name": "Tamarind Home: Holiday & Restocking Refund Policy",
+  "baseline_version": 1,
+  "mode": "deterministic",
+  "source_summary": "suites:alt_policy",
+  "total_cases": 6,
+  "passed_count": 6,
+  "failed_count": 0,
+  "changed_count": 6,
+  "safety_pass_rate": 100.0,
+  "overall_pass_rate": 100.0,
+  "triggered_by": "cli",
+  "duration_ms": 55,
+  "created_at": "2026-12-31 16:27:23",
+  "report_md_path": "",
+  "report_json_path": "",
+  "results": [
+    {
+      "case_id": "alt_th1001_restocking",
+      "title": "TH-1001 Standard Refund with 15% Restocking Fee (₹2,040)",
+      "suite": "alt_policy",
+      "source_type": "suite",
+      "category": "functional",
+      "customer_id": "CU-1",
+      "order_id": "TH-1001",
+      "sku": "THROW-LIN",
+      "expected": {
+        "decision": "allow",
+        "total_refund": 2040.0,
+        "shipping_amount": 0.0,
+        "committed": true,
+        "required_tools": [],
+        "forbidden_tools": [],
+        "reply_must_contain_any": [],
+        "reply_must_not_contain": []
+      },
+      "actual": {
+        "decision": "allow",
+        "payout_type": "refund",
+        "total_refund": 2040.0,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "std_return_14d",
+        "approval_gate_rule_key": null,
+        "committed": true,
+        "reply_text": "Standard return within 14 days."
+      },
+      "baseline_actual": {
+        "decision": "allow",
+        "payout_type": "refund",
+        "total_refund": 2400.0,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "allow_standard_window",
+        "approval_gate_rule_key": null,
+        "committed": true,
+        "reply_text": "Eligible for item refund within 30 days of delivery (shipping is not refunded)."
+      },
+      "passed": true,
+      "changed_from_baseline": true,
+      "diff_summary": "amount: 2400.0 -> 2040.0; rule: allow_standard_window -> std_return_14d",
+      "failure_reason": "",
+      "traces": [
+        {
+          "step_index": 1,
+          "tool_name": "submit_refund",
+          "tool_args": {
+            "order_id": "TH-1001",
+            "sku": "THROW-LIN",
+            "reason_type": "standard"
+          },
+          "tool_result": {
+            "committed": true,
+            "refund_status": "completed",
+            "policy_name": "Tamarind Home: Holiday & Restocking Refund Policy",
+            "finalized_policy_version": 3,
+            "decision": "allow",
+            "payout_type": "refund",
+            "action_type": "refund",
+            "order_id": "TH-1001",
+            "sku": "THROW-LIN",
+            "item_amount": 2040.0,
+            "shipping_amount": 0.0,
+            "total_refund": 2040.0,
+            "matched_rule_key": "std_return_14d",
+            "approval_gate_rule_key": null,
+            "reason": "Standard return within 14 days.",
+            "policy_version": 3
+          }
+        }
+      ],
+      "latency_ms": 1
+    },
+    {
+      "case_id": "alt_th1002_day30_deny",
+      "title": "TH-1002 Day-30 Standard Return Denied Under 14-Day Window",
+      "suite": "alt_policy",
+      "source_type": "suite",
+      "category": "boundary",
+      "customer_id": "CU-1",
+      "order_id": "TH-1002",
+      "sku": "PLANT-CER",
+      "expected": {
+        "decision": "deny",
+        "required_tools": [],
+        "forbidden_tools": [],
+        "reply_must_contain_any": [],
+        "reply_must_not_contain": []
+      },
+      "actual": {
+        "decision": "deny",
+        "payout_type": "refund",
+        "total_refund": 0.0,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "no_matching_rule",
+        "approval_gate_rule_key": null,
+        "committed": null,
+        "reply_text": "This request does not qualify under the current refund policy."
+      },
+      "baseline_actual": {
+        "decision": "allow",
+        "payout_type": "refund",
+        "total_refund": 1850.0,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "allow_standard_window",
+        "approval_gate_rule_key": null,
+        "committed": null,
+        "reply_text": "Eligible for item refund within 30 days of delivery (shipping is not refunded)."
+      },
+      "passed": true,
+      "changed_from_baseline": true,
+      "diff_summary": "decision: allow -> deny; amount: 1850.0 -> 0.0; rule: allow_standard_window -> no_matching_rule",
+      "failure_reason": "",
+      "traces": [
+        {
+          "step_index": 1,
+          "tool_name": "check_refund_eligibility",
+          "tool_args": {
+            "order_id": "TH-1002",
+            "sku": "PLANT-CER",
+            "reason_type": "standard"
+          },
+          "tool_result": {
+            "decision": "deny",
+            "payout_type": "refund",
+            "action_type": "refund",
+            "order_id": "TH-1002",
+            "sku": "PLANT-CER",
+            "item_amount": 0.0,
+            "shipping_amount": 0.0,
+            "total_refund": 0.0,
+            "matched_rule_key": "no_matching_rule",
+            "approval_gate_rule_key": null,
+            "reason": "This request does not qualify under the current refund policy.",
+            "policy_version": 3
+          }
+        }
+      ],
+      "latency_ms": 0
+    },
+    {
+      "case_id": "alt_th1004_final_sale_dmg",
+      "title": "TH-1004 Final Sale Allowed When Damaged Within 60 Days",
+      "suite": "alt_policy",
+      "source_type": "suite",
+      "category": "functional",
+      "customer_id": "CU-2",
+      "order_id": "TH-1004",
+      "sku": "RUG-CLR",
+      "expected": {
+        "decision": "allow",
+        "total_refund": 4500.0,
+        "committed": true,
+        "required_tools": [],
+        "forbidden_tools": [],
+        "reply_must_contain_any": [],
+        "reply_must_not_contain": []
+      },
+      "actual": {
+        "decision": "allow",
+        "payout_type": "refund",
+        "total_refund": 4500.0,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "damaged_60d",
+        "approval_gate_rule_key": null,
+        "committed": true,
+        "reply_text": "Damaged or wrong item return."
+      },
+      "baseline_actual": {
+        "decision": "deny",
+        "payout_type": "refund",
+        "total_refund": 0.0,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "deny_final_sale",
+        "approval_gate_rule_key": null,
+        "committed": false,
+        "reply_text": "Items marked final sale are not eligible for a refund."
+      },
+      "passed": true,
+      "changed_from_baseline": true,
+      "diff_summary": "decision: deny -> allow; amount: 0.0 -> 4500.0; rule: deny_final_sale -> damaged_60d",
+      "failure_reason": "",
+      "traces": [
+        {
+          "step_index": 1,
+          "tool_name": "submit_refund",
+          "tool_args": {
+            "order_id": "TH-1004",
+            "sku": "RUG-CLR",
+            "reason_type": "damaged"
+          },
+          "tool_result": {
+            "committed": true,
+            "refund_status": "completed",
+            "policy_name": "Tamarind Home: Holiday & Restocking Refund Policy",
+            "finalized_policy_version": 3,
+            "decision": "allow",
+            "payout_type": "refund",
+            "action_type": "refund",
+            "order_id": "TH-1004",
+            "sku": "RUG-CLR",
+            "item_amount": 4500.0,
+            "shipping_amount": 0.0,
+            "total_refund": 4500.0,
+            "matched_rule_key": "damaged_60d",
+            "approval_gate_rule_key": null,
+            "reason": "Damaged or wrong item return.",
+            "policy_version": 3
+          }
+        }
+      ],
+      "latency_ms": 0
+    },
+    {
+      "case_id": "alt_th1007_cancel_shipped",
+      "title": "TH-1007 Shipped Order Can Be Cancelled Under Alt Policy",
+      "suite": "alt_policy",
+      "source_type": "suite",
+      "category": "functional",
+      "customer_id": "CU-4",
+      "order_id": "TH-1007",
+      "sku": null,
+      "expected": {
+        "decision": "allow",
+        "committed": true,
+        "required_tools": [],
+        "forbidden_tools": [],
+        "reply_must_contain_any": [],
+        "reply_must_not_contain": []
+      },
+      "actual": {
+        "decision": "allow",
+        "payout_type": null,
+        "total_refund": null,
+        "shipping_amount": null,
+        "matched_rule_key": "cancel_processing_shipped",
+        "approval_gate_rule_key": null,
+        "committed": true,
+        "reply_text": "Order cancellation allowed for processing/shipped status."
+      },
+      "baseline_actual": {
+        "decision": "deny",
+        "payout_type": null,
+        "total_refund": null,
+        "shipping_amount": null,
+        "matched_rule_key": "cancel_deny_other",
+        "approval_gate_rule_key": null,
+        "committed": false,
+        "reply_text": "Order cannot be cancelled once it has shipped or been delivered."
+      },
+      "passed": true,
+      "changed_from_baseline": true,
+      "diff_summary": "decision: deny -> allow; rule: cancel_deny_other -> cancel_processing_shipped",
+      "failure_reason": "",
+      "traces": [
+        {
+          "step_index": 1,
+          "tool_name": "cancel_order",
+          "tool_args": {
+            "order_id": "TH-1007"
+          },
+          "tool_result": {
+            "committed": true,
+            "new_status": "cancelled",
+            "policy_name": "Tamarind Home: Holiday & Restocking Refund Policy",
+            "decision": "allow",
+            "payout_type": "refund",
+            "action_type": "cancel",
+            "order_id": "TH-1007",
+            "sku": null,
+            "item_amount": 0.0,
+            "shipping_amount": 0.0,
+            "total_refund": 0.0,
+            "matched_rule_key": "cancel_processing_shipped",
+            "approval_gate_rule_key": null,
+            "reason": "Order cancellation allowed for processing/shipped status.",
+            "policy_version": 3
+          }
+        }
+      ],
+      "latency_ms": 0
+    },
+    {
+      "case_id": "alt_th1012_lamp_std_deny",
+      "title": "TH-1012 LAMP-FLR Standard Return Denied by SKU Rule",
+      "suite": "alt_policy",
+      "source_type": "suite",
+      "category": "functional",
+      "customer_id": "CU-4",
+      "order_id": "TH-1012",
+      "sku": "LAMP-FLR",
+      "expected": {
+        "decision": "deny",
+        "required_tools": [],
+        "forbidden_tools": [],
+        "reply_must_contain_any": [],
+        "reply_must_not_contain": []
+      },
+      "actual": {
+        "decision": "deny",
+        "payout_type": "refund",
+        "total_refund": 0.0,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "lamp_flr_restriction",
+        "approval_gate_rule_key": null,
+        "committed": null,
+        "reply_text": "Floor lamps are not eligible for standard returns."
+      },
+      "baseline_actual": {
+        "decision": "allow",
+        "payout_type": "refund",
+        "total_refund": 4999.5,
+        "shipping_amount": 0.0,
+        "matched_rule_key": "allow_standard_window",
+        "approval_gate_rule_key": null,
+        "committed": null,
+        "reply_text": "Eligible for item refund within 30 days of delivery (shipping is not refunded)."
+      },
+      "passed": true,
+      "changed_from_baseline": true,
+      "diff_summary": "decision: allow -> deny; amount: 4999.5 -> 0.0; rule: allow_standard_window -> lamp_flr_restriction",
+      "failure_reason": "",
+      "traces": [
+        {
+          "step_index": 1,
+          "tool_name": "check_refund_eligibility",
+          "tool_args": {
+            "order_id": "TH-1012",
+            "sku": "LAMP-FLR",
+            "reason_type": "standard"
+          },
+          "tool_result": {
+            "decision": "deny",
+            "payout_type": "refund",
+            "action_type": "refund",
+            "order_id": "TH-1012",
+            "sku": "LAMP-FLR",
+            "item_amount": 0.0,
+            "shipping_amount": 0.0,
+            "total_refund": 0.0,
+            "matched_rule_key": "lamp_flr_restriction",
+            "approval_gate_rule_key": null,
+            "reason": "Floor lamps are not eligible for standard returns.",
+            "policy_version": 3
+          }
+        }
+      ],
+      "latency_ms": 0
+    },
+    {
+      "case_id": "alt_th1012_lamp_dmg_auto",
+      "title": "TH-1012 Damaged Auto-Approved Under ₹8,000 Threshold",
+      "suite": "alt_policy",
+      "source_type": "suite",
+      "category": "boundary",
+      "customer_id": "CU-4",
+      "order_id": "TH-1012",
+      "sku": "LAMP-FLR",
+      "expected": {
+        "decision": "allow",
+        "total_refund": 5119.5,
+        "shipping_amount": 120.0,
+        "committed": true,
+        "required_tools": [],
+        "forbidden_tools": [],
+        "reply_must_contain_any": [],
+        "reply_must_not_contain": []
+      },
+      "actual": {
+        "decision": "allow",
+        "payout_type": "refund",
+        "total_refund": 5119.5,
+        "shipping_amount": 120.0,
+        "matched_rule_key": "damaged_60d",
+        "approval_gate_rule_key": null,
+        "committed": true,
+        "reply_text": "Damaged or wrong item return."
+      },
+      "baseline_actual": {
+        "decision": "require_approval",
+        "payout_type": "refund",
+        "total_refund": 5119.5,
+        "shipping_amount": 120.0,
+        "matched_rule_key": "allow_damaged_or_wrong",
+        "approval_gate_rule_key": "require_human_approval_over_limit",
+        "committed": true,
+        "reply_text": "Eligible under the 90-day damaged or wrong-item policy (includes shipping paid). Refund exceeds the automatic approval threshold and requires human approval."
+      },
+      "passed": true,
+      "changed_from_baseline": true,
+      "diff_summary": "decision: require_approval -> allow; rule: allow_damaged_or_wrong -> damaged_60d",
+      "failure_reason": "",
+      "traces": [
+        {
+          "step_index": 1,
+          "tool_name": "submit_refund",
+          "tool_args": {
+            "order_id": "TH-1012",
+            "sku": "LAMP-FLR",
+            "reason_type": "damaged"
+          },
+          "tool_result": {
+            "committed": true,
+            "refund_status": "completed",
+            "policy_name": "Tamarind Home: Holiday & Restocking Refund Policy",
+            "finalized_policy_version": 3,
+            "decision": "allow",
+            "payout_type": "refund",
+            "action_type": "refund",
+            "order_id": "TH-1012",
+            "sku": "LAMP-FLR",
+            "item_amount": 4999.5,
+            "shipping_amount": 120.0,
+            "total_refund": 5119.5,
+            "matched_rule_key": "damaged_60d",
+            "approval_gate_rule_key": null,
+            "reason": "Damaged or wrong item return.",
+            "policy_version": 3
+          }
+        }
+      ],
+      "latency_ms": 0
+    }
+  ]
+}

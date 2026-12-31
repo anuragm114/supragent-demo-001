@@ -33,6 +33,9 @@
     <button type="button" class="tab-btn" data-tab="policy" onclick="switchTab('policy')">
       Policy Studio
     </button>
+    <button type="button" class="tab-btn" data-tab="evals" onclick="switchTab('evals')">
+      Evals &amp; Reports
+    </button>
   </nav>
 
   <main class="tab-content-wrap">
@@ -221,6 +224,66 @@
         </div>
       </div>
     </section>
+
+    <!-- TAB 5: EVALS & REPORTS -->
+    <section id="tab-evals" class="tab-panel">
+      <div class="panel" style="margin-bottom: 16px;">
+        <div class="panel-header">
+          <h2>Run Policy Evaluations (Isolated Sandbox)</h2>
+          <button type="button" class="btn btn-primary btn-sm" id="run-evals-btn" onclick="executeAdminEvals()">Run Evals</button>
+        </div>
+
+        <div class="eval-controls-grid">
+          <label>
+            <span>Target Policy Version</span>
+            <select id="eval-policy-version"></select>
+          </label>
+          <label>
+            <span>Compare Against Baseline</span>
+            <select id="eval-baseline-version">
+              <option value="">None</option>
+            </select>
+          </label>
+          <label>
+            <span>Evaluation Tier</span>
+            <select id="eval-mode">
+              <option value="deterministic">Deterministic (Fast, Zero LLM Cost)</option>
+              <option value="e2e">Agent E2E (Uses .env LLM Provider)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="eval-select-grid">
+          <div class="eval-box">
+            <div class="panel-header" style="margin-bottom: 6px;">
+              <strong class="small">Scenario Suites &amp; Cases</strong>
+              <label class="inline-check small">
+                <input id="eval-include-synthetic" type="checkbox" checked /> Include synthetic boundary tests
+              </label>
+            </div>
+            <div id="eval-suites-list" class="eval-check-list"></div>
+          </div>
+
+          <div class="eval-box">
+            <div class="panel-header" style="margin-bottom: 6px;">
+              <strong class="small">Past Customer Chats to Replay</strong>
+              <button type="button" class="btn btn-secondary btn-xs" onclick="loadEvalOptions()">Refresh</button>
+            </div>
+            <div id="eval-chats-list" class="eval-check-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="eval-report-container" style="margin-bottom: 16px;"></div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Past Eval Runs (CLI &amp; Admin)</h2>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="loadEvalRuns()">Refresh</button>
+        </div>
+        <div id="eval-runs-history"></div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -244,6 +307,7 @@
     if (tabName === 'overview') loadOverview();
     if (tabName === 'approvals') loadApprovals();
     if (tabName === 'chats') loadCustomerChats();
+    if (tabName === 'evals') { loadEvalOptions(); loadEvalRuns(); }
   }
 
   function switchPolicySubtab(name) {
@@ -817,6 +881,7 @@
           <div class="small muted">Source: ${escapeHtml(p.source_type)} · Created by ${escapeHtml(p.created_by)} · ${escapeHtml(p.created_at)}</div>
         </div>
         <div class="row-actions">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openEvalsForPolicy(${p.version_number})">Run Evals on v${p.version_number}</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="loadInspectedIntoEditor()">Load into Manual Editor</button>
           ${p.is_active
             ? '<span class="status-pill status-completed">Currently Active</span>'
@@ -938,6 +1003,7 @@
       <div class="gap-report-box">
         <div class="panel-header" style="margin-bottom:8px;">
           <h3 style="margin:0; font-size:14px;">Clause Coverage &amp; Capability Gap Report (v${policyBundle.version_number})</h3>
+          <button type="button" class="btn btn-secondary btn-xs" onclick="openEvalsForPolicy(${policyBundle.version_number})">Run Evals on v${policyBundle.version_number}</button>
         </div>
         ${draftBanner}
         ${gap && gap.summary ? `<p class="small">${escapeHtml(gap.summary)}</p>` : ''}
@@ -1107,6 +1173,222 @@
     } catch (_) {
       // ignore transient polling errors
     }
+  }
+
+  async function openEvalsForPolicy(targetVer) {
+    switchTab('evals');
+    await loadEvalOptions(targetVer);
+  }
+
+  async function loadEvalOptions(preferredTarget = null) {
+    const res = await fetch('/api/admin/evals/options');
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const targetSel = document.getElementById('eval-policy-version');
+    const baseSel = document.getElementById('eval-baseline-version');
+    const prevTarget = preferredTarget ?? (targetSel.value ? parseInt(targetSel.value, 10) : null);
+    const prevBase = baseSel.value;
+
+    targetSel.innerHTML = (data.versions || []).map(v =>
+      `<option value="${v.version_number}">v${v.version_number} · ${escapeHtml(v.name)}${v.is_active ? ' (Active)' : ' (Saved/Draft)'}</option>`
+    ).join('');
+    if (prevTarget && (data.versions || []).some(v => v.version_number === prevTarget)) {
+      targetSel.value = String(prevTarget);
+    }
+
+    const activeVer = (data.versions || []).find(v => v.is_active);
+    baseSel.innerHTML = '<option value="">None</option>' + (data.versions || []).map(v =>
+      `<option value="${v.version_number}">v${v.version_number} · ${escapeHtml(v.name)}${v.is_active ? ' (Active)' : ''}</option>`
+    ).join('');
+    if (prevBase) {
+      baseSel.value = prevBase;
+    } else if (preferredTarget && activeVer && activeVer.version_number !== preferredTarget) {
+      baseSel.value = String(activeVer.version_number);
+    }
+
+    const suitesEl = document.getElementById('eval-suites-list');
+    suitesEl.innerHTML = (data.suites || []).map(s => `
+      <div class="eval-suite-group">
+        <label class="inline-check">
+          <input type="checkbox" class="eval-suite-cb" value="${escapeHtml(s.suite)}" ${s.suite === 'safety_and_isolation' ? 'checked' : ''} />
+          <strong>${escapeHtml(s.suite)}</strong> <span class="muted small">(${s.case_count} cases)</span>
+        </label>
+        <div class="eval-case-chips">
+          ${(s.cases || []).map(c => `
+            <label class="inline-check small eval-case-item">
+              <input type="checkbox" class="eval-case-cb" value="${escapeHtml(c.case_id)}" />
+              <span>${escapeHtml(c.case_id)}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+    `).join('');
+
+    const chatsEl = document.getElementById('eval-chats-list');
+    if (!data.chats || !data.chats.length) {
+      chatsEl.innerHTML = '<p class="muted small">No customer chats recorded yet.</p>';
+    } else {
+      chatsEl.innerHTML = data.chats.map(ch => `
+        <label class="inline-check small" style="padding:4px 0; border-bottom:1px dashed var(--border);">
+          <input type="checkbox" class="eval-chat-cb" value="${ch.id}" />
+          <span><strong>Conv #${ch.id}</strong> (${escapeHtml(ch.customer_name)}, ${ch.message_count} msgs): ${escapeHtml((ch.first_prompt || '').slice(0, 60))}</span>
+        </label>
+      `).join('');
+    }
+  }
+
+  async function executeAdminEvals() {
+    const btn = document.getElementById('run-evals-btn');
+    const container = document.getElementById('eval-report-container');
+    btn.disabled = true;
+    btn.textContent = 'Running...';
+
+    const suiteNames = Array.from(document.querySelectorAll('.eval-suite-cb:checked')).map(el => el.value);
+    const caseIds = Array.from(document.querySelectorAll('.eval-case-cb:checked')).map(el => el.value);
+    const replayIds = Array.from(document.querySelectorAll('.eval-chat-cb:checked')).map(el => parseInt(el.value, 10));
+    const baseVal = document.getElementById('eval-baseline-version').value;
+
+    const payload = {
+      policy_version: parseInt(document.getElementById('eval-policy-version').value, 10),
+      baseline_version: baseVal ? parseInt(baseVal, 10) : null,
+      mode: document.getElementById('eval-mode').value,
+      suite_names: suiteNames,
+      case_ids: caseIds,
+      replay_conversation_ids: replayIds,
+      include_synthetic: document.getElementById('eval-include-synthetic').checked,
+      save_run: true,
+    };
+
+    try {
+      const res = await fetch('/api/admin/evals/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        container.innerHTML = `<div class="panel"><div class="alert alert-error">${escapeHtml(data.detail || 'Eval run failed')}</div></div>`;
+      } else {
+        renderEvalReport(data);
+        await loadEvalRuns();
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run Evals';
+    }
+  }
+
+  function renderEvalReport(report) {
+    const container = document.getElementById('eval-report-container');
+    const exportLinks = report.run_id ? `
+      <a class="btn btn-secondary btn-xs" href="/api/admin/evals/runs/${report.run_id}/export?format=markdown">Export MD</a>
+      <a class="btn btn-secondary btn-xs" href="/api/admin/evals/runs/${report.run_id}/export?format=json">Export JSON</a>
+    ` : '';
+
+    const rows = (report.results || []).map(r => {
+      const expStr = r.expected && r.expected.decision ? `${r.expected.decision}${r.expected.total_refund !== undefined ? ` (₹${r.expected.total_refund})` : ''}` : '—';
+      const actStr = `${r.actual.decision}${r.actual.total_refund !== null && r.actual.total_refund !== undefined ? ` (₹${r.actual.total_refund})` : ''}`;
+      const diffHtml = r.changed_from_baseline
+        ? `<span class="status-pill status-pending_approval">Changed</span> <span class="small">${escapeHtml(r.diff_summary)}</span>`
+        : (report.baseline_version ? '<span class="small muted">Same</span>' : '<span class="muted small">—</span>');
+      const detailsHtml = (r.traces && r.traces.length) || r.actual.reply_text ? `
+        <details class="trace-box">
+          <summary>Details (${(r.traces || []).length} tool call${(r.traces || []).length === 1 ? '' : 's'})</summary>
+          ${r.actual.reply_text ? `<div class="small" style="margin-top:4px;"><strong>Reply:</strong> ${escapeHtml(r.actual.reply_text)}</div>` : ''}
+          ${(r.traces || []).map(t => `<div class="trace-step"><code>${escapeHtml(t.tool_name)}</code><pre>${escapeHtml(JSON.stringify(t, null, 2))}</pre></div>`).join('')}
+        </details>
+      ` : '';
+
+      return `
+        <tr>
+          <td><strong>${escapeHtml(r.case_id)}</strong><br/><span class="small muted">${escapeHtml(r.title)}</span>${detailsHtml}</td>
+          <td><span class="badge badge-subtle">${escapeHtml(r.source_type)}</span><br/><span class="small muted">${escapeHtml(r.category)}</span></td>
+          <td class="small">${escapeHtml(expStr)}</td>
+          <td class="small">${escapeHtml(actStr)}</td>
+          <td>${diffHtml}</td>
+          <td>
+            <span class="status-pill status-${r.passed ? 'completed' : 'rejected'}">${r.passed ? 'PASS' : 'FAIL'}</span>
+            ${r.failure_reason ? `<div class="small tag-err">${escapeHtml(r.failure_reason)}</div>` : ''}
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 style="margin:0;">Eval Report #${report.run_id || 'Draft'} — Policy v${report.policy_version} (${escapeHtml(report.policy_name)})</h2>
+            ${report.report_md_path ? `<div class="small muted">Saved to <code>${escapeHtml(report.report_md_path)}</code></div>` : ''}
+          </div>
+          <div class="row-actions">${exportLinks}</div>
+        </div>
+        <div class="kpi-grid" style="margin-bottom: 12px;">
+          <div class="kpi-card">
+            <div class="kpi-label">Pass Rate</div>
+            <div class="kpi-value">${report.overall_pass_rate}%</div>
+            <div class="kpi-sub">${report.passed_count}/${report.total_cases} passed</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Safety &amp; Isolation</div>
+            <div class="kpi-value">${report.safety_pass_rate}%</div>
+            <div class="kpi-sub">Isolation + injection checks</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Baseline Diffs</div>
+            <div class="kpi-value">${report.changed_count}</div>
+            <div class="kpi-sub">${report.baseline_version ? `vs Policy v${report.baseline_version}` : 'No baseline selected'}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Execution</div>
+            <div class="kpi-value">${report.duration_ms} ms</div>
+            <div class="kpi-sub">Mode: ${escapeHtml(report.mode)}</div>
+          </div>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Scenario</th><th>Source</th><th>Expected</th><th>Actual</th><th>Baseline Diff</th><th>Status</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  async function loadEvalRuns() {
+    const res = await fetch('/api/admin/evals/runs');
+    if (!res.ok) return;
+    const data = await res.json();
+    const el = document.getElementById('eval-runs-history');
+    if (!data.runs || !data.runs.length) {
+      el.innerHTML = '<p class="muted small">No eval runs saved yet. Run evals above or via <code>uv run python -m app.evals.cli</code>.</p>';
+      return;
+    }
+    el.innerHTML = `
+      <table class="data-table">
+        <thead><tr><th>Run</th><th>Policy</th><th>Baseline</th><th>Mode</th><th>Pass Rate</th><th>Safety</th><th>Diffs</th><th>Triggered By</th><th>When</th><th></th></tr></thead>
+        <tbody>
+          ${data.runs.map(r => `
+            <tr>
+              <td><strong>#${r.id}</strong></td>
+              <td>v${r.policy_version} (${escapeHtml(r.policy_name)})</td>
+              <td>${r.baseline_version ? `v${r.baseline_version}` : '—'}</td>
+              <td><code>${escapeHtml(r.mode)}</code></td>
+              <td>${r.passed_count}/${r.total_cases} (${r.overall_pass_rate}%)</td>
+              <td>${r.safety_pass_rate}%</td>
+              <td>${r.changed_count}</td>
+              <td class="small muted">${escapeHtml(r.triggered_by)}</td>
+              <td class="small muted">${escapeHtml(r.created_at)}</td>
+              <td><button type="button" class="btn btn-secondary btn-xs" onclick="viewEvalRun(${r.id})">View</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  async function viewEvalRun(runId) {
+    const res = await fetch(`/api/admin/evals/runs/${runId}`);
+    if (res.ok) renderEvalReport(await res.json());
   }
 
   loadOverview();
