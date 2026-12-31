@@ -2,6 +2,8 @@
 
 [video](https://drive.google.com/drive/folders/1HVYOFqkNv8vvPmryIL2hXVOgOHl2ueib?usp=sharing)
 
+[git-repo][https://github.com/anuragm114/supragent-demo-001]
+
 A fast, self-contained guide to running and testing the **Tamarind Home Refund Policy Chatbot** (FastAPI, Jinja2, SQLite, `uv`, Gemini/Grok).
 
 ---
