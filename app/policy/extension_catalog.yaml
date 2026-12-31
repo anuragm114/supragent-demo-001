@@ -1,0 +1,48 @@
+extensions:
+  - key: "customer_tier"
+    title: "Customer Loyalty / VIP Tier Rules"
+    gap_category: "missing_field"
+    keywords: "vip tier gold silver platinum loyalty member customer level"
+    missing_primitives:
+      - "customers.tier column in app/db/schema.sql"
+      - "customer.tier field in app/policy/capabilities.py"
+      - "customer join in _fetch_customer_order (app/agent/support_tools.py)"
+    recommended_extension: "Add a `tier` column to `customers`, include `customer` in evaluation context, and register `customer.tier` in CapabilityRegistry."
+
+  - key: "customer_return_frequency"
+    title: "Customer Return-Frequency / Fraud Cap"
+    gap_category: "missing_data_source"
+    keywords: "max returns per month limit frequency abuse fraud count recent refunds"
+    missing_primitives:
+      - "customer.refunds_last_30d aggregate query in app/agent/support_tools.py"
+      - "customer.refunds_last_30d field in app/policy/capabilities.py"
+    recommended_extension: "Query recent refunds per customer_id over the past 30 days in SQLite and expose `customer.refunds_last_30d` in evaluation context."
+
+  - key: "photo_evidence_gate"
+    title: "Photo / Attachment Proof Requirement"
+    gap_category: "missing_tool"
+    keywords: "photo image picture upload proof evidence attachment defect verification"
+    missing_primitives:
+      - "refund_attachments table in app/db/schema.sql"
+      - "request_evidence / upload_evidence tool in app/agent/support_tools.py"
+      - "evidence.provided boolean field in app/policy/capabilities.py"
+    recommended_extension: "Add attachment storage + upload endpoint, expose `evidence.provided` in PolicyEngine context, and add an evidence tool for SupportAgent."
+
+  - key: "product_exchange_workflow"
+    title: "Item Exchange / Replacement Workflow"
+    gap_category: "missing_outcome"
+    keywords: "exchange replace replacement swap size color different variant"
+    missing_primitives:
+      - "exchanges table in app/db/schema.sql"
+      - "RuleOutcome.decision='exchange' in app/policy/models.py"
+      - "create_exchange tool in app/agent/support_tools.py"
+    recommended_extension: "Add an `exchanges` table, register `exchange` in OutcomeCapability, and implement `create_exchange` in SupportAgent tools."
+
+  - key: "custom_external_carrier_status"
+    title: "Live Carrier Tracking / Delivery Date API"
+    gap_category: "missing_data_source"
+    keywords: "tracking carrier courier fedex delhivery webhook transit delivery timestamp"
+    missing_primitives:
+      - "External carrier tracking client"
+      - "order.carrier_status field in app/policy/capabilities.py"
+    recommended_extension: "Integrate carrier tracking lookup in `support_tools.py` and register `order.carrier_status` in CapabilityRegistry."

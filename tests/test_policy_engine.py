@@ -178,3 +178,52 @@ def test_hot_policy_update_and_rollback_without_restart(temp_db: Path):
     rolled_back = check_refund_eligibility(ctx, "TH-1005", "TABLE-OAK", "standard")
     assert rolled_back["decision"] == "require_approval"
     assert rolled_back["policy_version"] == 1
+
+
+def test_extended_outcomes_store_credit_flat_deduction_and_dynamic_reasons(temp_db: Path):
+    with get_db(temp_db) as conn:
+        create_policy_version(
+            conn=conn,
+            name="Extended Primitives Policy",
+            source_type="manual_edit",
+            raw_document="Store credit with flat ₹200 fee and custom late_delivery reason.",
+            settings=PolicySettings(
+                auto_refund_max_amount=10000.0,
+                allowed_reasons=["standard", "damaged", "wrong_item", "late_delivery"],
+                reason_aliases={"delayed": "late_delivery"},
+            ),
+            rules=[
+                PolicyRule.model_validate(
+                    {
+                        "rule_key": "late_store_credit",
+                        "name": "Store credit with ₹200 deduction on late delivery",
+                        "action_scope": "refund_eligibility",
+                        "priority": 10,
+                        "conditions": [
+                            {"field": "order.status", "op": "eq", "value": "delivered"},
+                            {"field": "reason_type", "op": "eq", "value": "late_delivery"},
+                            {"field": "order.items_total_paid", "op": "between", "value": [1000, 5000]},
+                        ],
+                        "outcome": {
+                            "decision": "store_credit",
+                            "flat_deduction": 200.0,
+                            "reason": "Store credit issued minus ₹200 fee.",
+                        },
+                    }
+                )
+            ],
+            created_by="admin",
+            activate=True,
+        )
+
+    ctx = SupportToolContext(customer_id="CU-1", db_path=temp_db)
+    res = submit_refund(ctx, "TH-1001", "THROW-LIN", "delayed")
+    assert res["committed"] is True
+    assert res["decision"] == "store_credit"
+    assert res["payout_type"] == "store_credit"
+    assert res["refund_status"] == "completed"
+    assert res["total_refund"] == 2200.0
+    assert res["policy_version"] == 2
+    assert res["finalized_policy_version"] == 2
+    assert res["policy_name"] == "Extended Primitives Policy"
+

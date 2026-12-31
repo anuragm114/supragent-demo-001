@@ -36,6 +36,7 @@
   </nav>
 
   <main class="tab-content-wrap">
+    <div id="admin-notifications" class="notif-stack"></div>
     <!-- TAB 1: BIRD'S-EYE OVERVIEW -->
     <section id="tab-overview" class="tab-panel active">
       <div id="kpi-strip" class="kpi-grid"></div>
@@ -125,16 +126,23 @@
         <div class="panel">
           <div class="panel-header">
             <h2>Policy Builder Agent</h2>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="clearAdminChat()">New Policy Chat</button>
+            <div class="row-actions">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="toggleCapabilities()">Supported Capabilities</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="clearAdminChat()">New Policy Chat</button>
+            </div>
           </div>
+
+          <div id="capabilities-drawer" class="capabilities-drawer" style="display:none;"></div>
 
           <form id="upload-form" class="upload-bar" onsubmit="uploadPolicyDoc(event)">
             <input id="policy-file" type="file" accept=".md,.txt" required />
             <label class="inline-check">
-              <input id="upload-activate" type="checkbox" checked /> Activate immediately
+              <input id="upload-activate" type="checkbox" checked /> Activate immediately (held as draft if gaps exist)
             </label>
             <button id="upload-btn" type="submit" class="btn btn-primary btn-sm">Upload &amp; Build Policy</button>
           </form>
+
+          <div id="gap-report-panel"></div>
 
           <div id="admin-chat-messages" class="chat-messages admin-chat-box"></div>
 
@@ -197,11 +205,19 @@
 
       <!-- Subtab C: Version History -->
       <div id="subtab-versions" class="subtab-panel">
-        <div class="panel">
-          <div class="panel-header">
-            <h2>Policy Version History &amp; Rollback</h2>
+        <div class="panel" style="padding: 0; overflow: hidden;">
+          <div class="chats-shell">
+            <aside class="chats-sidebar">
+              <div class="chats-sidebar-head" style="justify-content: space-between; align-items: center;">
+                <strong class="small">Policy Versions</strong>
+                <button type="button" class="btn btn-secondary btn-xs" onclick="refreshPolicyVersions()">Refresh</button>
+              </div>
+              <div id="versions-list" class="chats-list"></div>
+            </aside>
+            <div id="version-detail-pane" class="version-detail-pane">
+              <p class="muted">Select a policy version on the left to inspect its rules, handled orders, refunds, and customer chats before rolling out or rolling back.</p>
+            </div>
           </div>
-          <div id="versions-list"></div>
         </div>
       </div>
     </section>
@@ -213,6 +229,8 @@
   let currentVersions = {{ versions | tojson }};
   let overviewData = null;
   let activeChatId = null;
+  let selectedVersionNumber = currentPolicy ? currentPolicy.version_number : null;
+  let inspectedVersionBundle = null;
 
   function escapeHtml(text) {
     const div = document.createElement('div');
@@ -231,6 +249,7 @@
   function switchPolicySubtab(name) {
     document.querySelectorAll('.subtab-btn').forEach(b => b.classList.toggle('active', b.dataset.subtab === name));
     document.querySelectorAll('.subtab-panel').forEach(p => p.classList.toggle('active', p.id === `subtab-${name}`));
+    if (name === 'versions') refreshPolicyVersions();
   }
 
   async function loadOverview() {
@@ -245,7 +264,7 @@
       <div class="kpi-card">
         <div class="kpi-label">Customers</div>
         <div class="kpi-value">${s.total_customers}</div>
-        <div class="kpi-sub">${s.total_customer_conversations} support chat(s)</div>
+        <div class="kpi-sub">${s.total_customer_conversations} support chat(s)${s.failed_chat_turns ? ` · <span class="tag-err">${s.failed_chat_turns} failed turn(s)</span>` : ''}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Orders (${s.total_orders})</div>
@@ -340,7 +359,10 @@
                 ${o.gift_message ? `<div class="small tag-warn" title="${escapeHtml(o.gift_message)}">Has gift note</div>` : ''}
               </td>
               <td>${escapeHtml(o.customer_name)}<br/><span class="small muted">${escapeHtml(o.customer_id)}</span></td>
-              <td><span class="status-pill status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span></td>
+              <td>
+                <span class="status-pill status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>
+                ${o.cancelled_policy_version ? `<div class="small muted">Policy v${o.cancelled_policy_version} (${escapeHtml(o.cancelled_rule_key)})</div>` : ''}
+              </td>
               <td>${o.delivered_days_ago !== null && o.delivered_days_ago !== undefined ? `${o.delivered_days_ago}d ago` : '<span class="muted">—</span>'}</td>
               <td>
                 ${o.items.map(i => `
@@ -357,6 +379,8 @@
                   <div class="small" style="margin-bottom:4px;">
                     <span class="status-pill status-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span>
                     ${escapeHtml(r.sku)}: ₹${r.amount} (${escapeHtml(r.reason_type)})
+                    ${r.policy_version ? `<span class="muted">· Init v${r.policy_version}</span>` : ''}
+                    ${r.finalized_policy_version ? `<span class="muted">· Final v${r.finalized_policy_version}</span>` : ''}
                   </div>
                 `).join('') : '<span class="muted small">None</span>'}
               </td>
@@ -381,10 +405,20 @@
     el.innerHTML = `
       <table class="data-table">
         <thead>
-          <tr><th>Order</th><th>Customer</th><th>SKU</th><th>Amount</th><th>Reason</th><th>Status</th><th>Action</th></tr>
+          <tr><th>Order</th><th>Customer</th><th>SKU</th><th>Amount</th><th>Reason</th><th>Status</th><th>Policy Audit Trail</th><th>Action</th></tr>
         </thead>
         <tbody>
-          ${data.approvals.map(a => `
+          ${data.approvals.map(a => {
+            const initText = a.policy_version
+              ? `Init: v${a.policy_version} (${escapeHtml(a.policy_name || '')})`
+              : 'Init: seed';
+            const ruleText = a.matched_rule_key
+              ? `<div class="small muted">Rule: <code>${escapeHtml(a.matched_rule_key)}</code>${a.approval_gate_rule_key ? ` &rarr; <code>${escapeHtml(a.approval_gate_rule_key)}</code>` : ''}</div>`
+              : '';
+            const finalText = a.finalized_policy_version
+              ? `<div class="small">Final: v${a.finalized_policy_version} (${escapeHtml(a.finalized_policy_name || '')})</div>`
+              : '<div class="small muted">Final: pending</div>';
+            return `
             <tr>
               <td><strong>${escapeHtml(a.order_id)}</strong></td>
               <td>${escapeHtml(a.customer_name)}<br/><span class="small muted">${escapeHtml(a.customer_id)}</span></td>
@@ -393,13 +427,19 @@
               <td>${escapeHtml(a.reason_type)}</td>
               <td><span class="status-pill status-${escapeHtml(a.status)}">${escapeHtml(a.status)}</span></td>
               <td>
+                <div class="small">${initText}</div>
+                ${ruleText}
+                ${finalText}
+              </td>
+              <td>
                 ${a.status === 'pending_approval' ? `
                   <button class="btn btn-primary btn-xs" onclick="decideApproval(${a.id}, 'approve')">Approve</button>
                   <button class="btn btn-outline btn-xs" onclick="decideApproval(${a.id}, 'reject')">Reject</button>
                 ` : `<span class="small muted">${escapeHtml(a.reviewed_by || 'auto')}</span>`}
               </td>
             </tr>
-          `).join('')}
+            `;
+          }).join('')}
         </tbody>
       </table>
     `;
@@ -442,7 +482,10 @@
       <button type="button" class="chat-list-item ${activeChatId === ch.id ? 'active' : ''}" onclick="viewCustomerChat(${ch.id})">
         <div class="chat-list-top">
           <strong>${escapeHtml(ch.customer_name)}</strong>
-          <span class="badge badge-subtle">${ch.message_count} msgs</span>
+          <span class="row-actions">
+            ${ch.error_count ? `<span class="status-pill status-rejected">${ch.error_count} err</span>` : ''}
+            <span class="badge badge-subtle">${ch.message_count} msgs</span>
+          </span>
         </div>
         <div class="small muted">${escapeHtml(ch.customer_id)} · Conv #${ch.id}</div>
         <div class="small chat-preview">${escapeHtml(ch.last_message || '(Empty session)')}</div>
@@ -487,6 +530,8 @@
       return;
     }
     msgBox.innerHTML = data.messages.map(m => {
+      const isErr = m.status === 'error';
+      const errPill = isErr ? ` <span class="status-pill status-rejected">${escapeHtml(m.error_code || 'error')}</span>` : '';
       const tracesHtml = (m.traces && m.traces.length) ? `
         <details class="trace-box">
           <summary>Harness &amp; Policy Trace (${m.traces.length} tool call${m.traces.length > 1 ? 's' : ''})</summary>
@@ -499,8 +544,8 @@
         </details>
       ` : '';
       return `
-        <div class="msg msg-${m.role}">
-          <div class="msg-meta">${m.role === 'user' ? escapeHtml(conv.customer_name) : 'Support Agent'}${m.provider ? ' · ' + escapeHtml(m.provider) : ''}</div>
+        <div class="msg msg-${m.role}${isErr ? ' msg-error' : ''}">
+          <div class="msg-meta">${m.role === 'user' ? escapeHtml(conv.customer_name) : 'Support Agent'}${m.policy_version ? ` · Policy v${m.policy_version}` : ''}${m.provider ? ' · ' + escapeHtml(m.provider) : ''}${errPill}</div>
           <div class="msg-body">${escapeHtml(m.content).replace(/\n/g, '<br/>')}</div>
           ${tracesHtml}
         </div>
@@ -644,37 +689,193 @@
   function renderVersions(versions) {
     const el = document.getElementById('versions-list');
     if (!versions || !versions.length) {
-      el.innerHTML = '<p class="muted">No policy versions yet.</p>';
+      el.innerHTML = '<div style="padding:14px;" class="muted small">No policy versions yet.</div>';
       return;
     }
-    el.innerHTML = `
+    el.innerHTML = versions.map(v => `
+      <button type="button" class="chat-list-item ${selectedVersionNumber === v.version_number ? 'active' : ''}" onclick="inspectPolicyVersion(${v.version_number})">
+        <div class="chat-list-top">
+          <strong>v${v.version_number} · ${escapeHtml(v.name)}</strong>
+          <span>
+            ${v.is_active ? '<span class="status-pill status-completed">Active</span>' : '<span class="badge badge-subtle">Saved</span>'}
+          </span>
+        </div>
+        <div class="small muted">${escapeHtml(v.source_type)} · ${v.rule_count} rules</div>
+        <div class="small muted">
+          ${v.refund_count || 0} refund(s) · ${v.cancel_count || 0} cancel(s) · ${v.chat_turn_count || 0} chat turn(s)
+          ${v.has_blocking_gaps ? ' · <span class="tag-err">Has Gaps</span>' : ''}
+        </div>
+      </button>
+    `).join('');
+
+    const targetVer = versions.some(v => v.version_number === selectedVersionNumber)
+      ? selectedVersionNumber
+      : versions[0].version_number;
+    inspectPolicyVersion(targetVer);
+  }
+
+  async function refreshPolicyVersions() {
+    const res = await fetch('/api/admin/policy');
+    if (!res.ok) return;
+    const data = await res.json();
+    renderPolicyEditor(data.active_policy, data.versions);
+  }
+
+  async function inspectPolicyVersion(versionNumber) {
+    selectedVersionNumber = versionNumber;
+    document.querySelectorAll('#versions-list .chat-list-item').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('onclick')?.includes(`(${versionNumber})`));
+    });
+
+    const pane = document.getElementById('version-detail-pane');
+    pane.innerHTML = '<p class="muted">Loading policy version activity...</p>';
+
+    const res = await fetch(`/api/admin/policy/versions/${versionNumber}`);
+    if (!res.ok) {
+      pane.innerHTML = '<div class="alert alert-error">Failed to load policy version details.</div>';
+      return;
+    }
+    const data = await res.json();
+    const p = data.policy;
+    inspectedVersionBundle = p;
+    const s = p.settings;
+
+    const rulesRows = (p.rules || []).map(r => `
+      <tr>
+        <td>${r.priority}</td>
+        <td><code>${escapeHtml(r.action_scope)}</code></td>
+        <td><strong>${escapeHtml(r.name)}</strong><br/><code class="small">${escapeHtml(r.rule_key)}</code></td>
+        <td class="small"><code>${escapeHtml(JSON.stringify(r.conditions || []))}</code></td>
+        <td class="small">
+          <span class="status-pill status-${r.outcome.decision === 'allow' || r.outcome.decision === 'store_credit' ? 'completed' : (r.outcome.decision === 'require_approval' ? 'pending_approval' : 'rejected')}">${escapeHtml(r.outcome.decision)}</span>
+          ${r.outcome.include_shipping ? ' +shipping' : ''}
+          ${r.outcome.refund_percent !== 100 ? ` (${r.outcome.refund_percent}%)` : ''}
+          ${r.outcome.flat_deduction ? ` (-₹${r.outcome.flat_deduction})` : ''}
+        </td>
+      </tr>
+    `).join('');
+
+    const refundsHtml = (data.refunds_activity && data.refunds_activity.length) ? `
       <table class="data-table">
         <thead>
-          <tr><th>Version</th><th>Name</th><th>Source</th><th>Rules</th><th>Vector Chunks</th><th>Created</th><th>Status / Action</th></tr>
+          <tr><th>Order</th><th>Customer</th><th>SKU</th><th>Amount</th><th>Status</th><th>Involvement</th><th>Rule(s)</th><th>Init &rarr; Final Policy</th></tr>
         </thead>
         <tbody>
-          ${versions.map(v => `
+          ${data.refunds_activity.map(r => `
             <tr>
-              <td><strong>v${v.version_number}</strong></td>
-              <td>${escapeHtml(v.name)}</td>
-              <td>${escapeHtml(v.source_type)}</td>
-              <td>${v.rule_count}</td>
-              <td>${v.chunk_count}</td>
-              <td class="small muted">${escapeHtml(v.created_at)}</td>
-              <td>
-                ${v.is_active ? '<span class="status-pill status-completed">Active</span>' : `<button class="btn btn-secondary btn-xs" onclick="activateVersion(${v.version_number})">Activate / Rollback</button>`}
+              <td><strong>${escapeHtml(r.order_id)}</strong></td>
+              <td>${escapeHtml(r.customer_name)}<br/><span class="small muted">${escapeHtml(r.customer_id)}</span></td>
+              <td>${escapeHtml(r.sku)}</td>
+              <td>₹${r.amount}</td>
+              <td><span class="status-pill status-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span></td>
+              <td><span class="badge badge-subtle">${escapeHtml(r.involvement)}</span></td>
+              <td class="small"><code>${escapeHtml(r.matched_rule_key || r.rule_key)}</code>${r.approval_gate_rule_key ? ` &rarr; <code>${escapeHtml(r.approval_gate_rule_key)}</code>` : ''}</td>
+              <td class="small">
+                Init: v${r.policy_version || '?'} &rarr; ${r.finalized_policy_version ? `Final: v${r.finalized_policy_version}` : 'Pending'}
+                ${r.reviewed_by ? `<br/><span class="muted">by ${escapeHtml(r.reviewed_by)}</span>` : ''}
               </td>
             </tr>
           `).join('')}
         </tbody>
       </table>
+    ` : '<p class="muted small">No refunds were initiated or finalized under this policy version yet.</p>';
+
+    const cancelsHtml = (data.cancelled_orders && data.cancelled_orders.length) ? `
+      <div class="mini-orders-row" style="margin-top:8px;">
+        ${data.cancelled_orders.map(c => `
+          <span class="mini-order-pill">
+            <strong>${escapeHtml(c.order_id)}</strong> (${escapeHtml(c.customer_name)}) · Cancelled via <code>${escapeHtml(c.cancelled_rule_key)}</code>
+          </span>
+        `).join('')}
+      </div>
+    ` : '';
+
+    const chatsHtml = (data.chat_activity && data.chat_activity.length) ? data.chat_activity.map(ch => `
+      <div class="version-chat-card">
+        <div class="chat-list-top">
+          <span><strong>${escapeHtml(ch.customer_name)}</strong> <span class="muted small">(${escapeHtml(ch.customer_id)} · Conv #${ch.conversation_id})</span></span>
+          <span class="row-actions">
+            ${ch.status === 'error' ? `<span class="status-pill status-rejected">${escapeHtml(ch.error_code || 'error')}</span>` : ''}
+            <button type="button" class="btn btn-secondary btn-xs" onclick="jumpToCustomerChat(${ch.conversation_id})">Open Full Chat</button>
+          </span>
+        </div>
+        ${ch.user_prompt ? `<div class="small" style="margin-top:6px;"><strong>Customer:</strong> ${escapeHtml(ch.user_prompt)}</div>` : ''}
+        <div class="small" style="margin-top:4px;"><strong>Agent:</strong> ${escapeHtml(ch.assistant_reply)}</div>
+        ${(ch.traces && ch.traces.length) ? `
+          <details class="trace-box">
+            <summary>Tool &amp; Policy Trace (${ch.traces.length})</summary>
+            ${ch.traces.map(t => `<div class="trace-step"><code>${escapeHtml(t.tool_name)}</code><pre>${escapeHtml(JSON.stringify({ args: t.tool_args, result: t.tool_result }, null, 2))}</pre></div>`).join('')}
+          </details>
+        ` : ''}
+      </div>
+    `).join('') : '<p class="muted small">No customer chat turns were handled while this policy version was active.</p>';
+
+    pane.innerHTML = `
+      <div class="version-detail-head">
+        <div>
+          <h2 style="margin:0; font-size:18px;">v${p.version_number} · ${escapeHtml(p.name)}</h2>
+          <div class="small muted">Source: ${escapeHtml(p.source_type)} · Created by ${escapeHtml(p.created_by)} · ${escapeHtml(p.created_at)}</div>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="loadInspectedIntoEditor()">Load into Manual Editor</button>
+          ${p.is_active
+            ? '<span class="status-pill status-completed">Currently Active</span>'
+            : `<button type="button" class="btn btn-primary btn-sm" onclick="activateVersion(${p.version_number})">Rollout / Rollback to v${p.version_number}</button>`}
+        </div>
+      </div>
+
+      <div class="version-section">
+        <h3>Policy Settings &amp; Rules (${(p.rules || []).length})</h3>
+        <div class="small muted" style="margin-bottom:8px;">
+          Currency: <strong>${escapeHtml(s.currency)}</strong> ·
+          Auto-refund threshold: <strong>₹${s.auto_refund_max_amount}</strong> ·
+          Reasons: <code>${escapeHtml((s.allowed_reasons || []).join(', '))}</code> ·
+          Cancellable: <code>${escapeHtml((s.cancellable_statuses || []).join(', '))}</code>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Prio</th><th>Scope</th><th>Rule</th><th>Conditions</th><th>Outcome</th></tr></thead>
+          <tbody>${rulesRows}</tbody>
+        </table>
+        ${p.raw_document ? `
+          <details class="trace-box" style="margin-top:8px;">
+            <summary>View Raw Policy Document</summary>
+            <pre style="white-space:pre-wrap; background:#f5f7fb; padding:10px; border-radius:8px;">${escapeHtml(p.raw_document)}</pre>
+          </details>
+        ` : ''}
+      </div>
+
+      <div class="version-section">
+        <h3>Orders &amp; Refunds Handled Under v${p.version_number} (${(data.refunds_activity || []).length} refund(s), ${(data.cancelled_orders || []).length} cancel(s))</h3>
+        ${refundsHtml}
+        ${cancelsHtml}
+      </div>
+
+      <div class="version-section">
+        <h3>Customer Chats Handled Under v${p.version_number} (${(data.chat_activity || []).length} turn(s))</h3>
+        <div class="clauses-list">${chatsHtml}</div>
+      </div>
     `;
+  }
+
+  function loadInspectedIntoEditor() {
+    if (!inspectedVersionBundle) return;
+    renderPolicyEditor(inspectedVersionBundle, currentVersions);
+    switchPolicySubtab('editor');
+  }
+
+  async function jumpToCustomerChat(conversationId) {
+    activeChatId = conversationId;
+    document.getElementById('chat-customer-filter').value = '';
+    switchTab('chats');
   }
 
   async function activateVersion(versionNumber) {
     const res = await fetch(`/api/admin/policy/versions/${versionNumber}/activate`, { method: 'POST' });
     const data = await res.json();
-    if (res.ok) renderPolicyEditor(data.active_policy, data.versions);
+    if (res.ok) {
+      selectedVersionNumber = versionNumber;
+      renderPolicyEditor(data.active_policy, data.versions);
+    }
   }
 
   async function resetPolicyToBase() {
@@ -691,10 +892,83 @@
     }
   }
 
-  function appendAdminMsg(role, content, traces = [], provider = '') {
+  function renderGapReport(policyBundle) {
+    const container = document.getElementById('gap-report-panel');
+    if (!policyBundle || (!policyBundle.gap_report && !(policyBundle.clauses && policyBundle.clauses.length))) {
+      container.innerHTML = '';
+      return;
+    }
+    const gap = policyBundle.gap_report;
+    const clauses = policyBundle.clauses || [];
+    const draftBanner = !policyBundle.is_active ? `
+      <div class="alert alert-error" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <span><strong>Draft v${policyBundle.version_number}</strong> held inactive due to capability gaps. Active policy was preserved.</span>
+        <button type="button" class="btn btn-primary btn-xs" onclick="activateVersion(${policyBundle.version_number})">Activate Supported Rules Anyway</button>
+      </div>
+    ` : '';
+
+    const clausesHtml = clauses.length ? `
+      <div class="clauses-list">
+        ${clauses.map(c => `
+          <div class="clause-item clause-${escapeHtml(c.status)}">
+            <div>
+              <strong>${escapeHtml(c.title)}</strong>
+              <span class="status-pill status-${c.status === 'implementable' ? 'completed' : (c.status === 'partial_fallback' ? 'pending_approval' : 'rejected')}">${escapeHtml(c.status)}</span>
+            </div>
+            <div class="small muted">${escapeHtml(c.source_text)}</div>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    const gapsHtml = (gap && gap.gaps && gap.gaps.length) ? `
+      <div class="gaps-list">
+        ${gap.gaps.map(g => `
+          <div class="gap-card">
+            <div><strong>${escapeHtml(g.clause_title)}</strong> <span class="badge badge-subtle">${escapeHtml(g.gap_category)}</span></div>
+            <div class="small">${escapeHtml(g.source_text)}</div>
+            <div class="small"><strong>Missing:</strong> ${(g.missing_primitives || []).map(p => `<code>${escapeHtml(p)}</code>`).join(', ')}</div>
+            <div class="small"><strong>How to extend:</strong> ${escapeHtml(g.recommended_extension)}</div>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    container.innerHTML = `
+      <div class="gap-report-box">
+        <div class="panel-header" style="margin-bottom:8px;">
+          <h3 style="margin:0; font-size:14px;">Clause Coverage &amp; Capability Gap Report (v${policyBundle.version_number})</h3>
+        </div>
+        ${draftBanner}
+        ${gap && gap.summary ? `<p class="small">${escapeHtml(gap.summary)}</p>` : ''}
+        ${clausesHtml}
+        ${gapsHtml}
+      </div>
+    `;
+  }
+
+  async function toggleCapabilities() {
+    const el = document.getElementById('capabilities-drawer');
+    if (el.style.display !== 'none') {
+      el.style.display = 'none';
+      return;
+    }
+    const res = await fetch('/api/admin/policy/capabilities');
+    const data = await res.json();
+    el.innerHTML = `
+      <div class="small"><strong>Supported Fields:</strong> ${data.fields.map(f => `<code>${escapeHtml(f.path)}</code>`).join(', ')}</div>
+      <div class="small" style="margin-top:6px;"><strong>Operators:</strong> ${data.operators.map(o => `<code>${escapeHtml(o.name)}</code>`).join(', ')}</div>
+      <div class="small" style="margin-top:6px;"><strong>Outcomes:</strong> ${data.outcomes.map(o => `<code>${escapeHtml(o.decision)}</code>`).join(', ')}</div>
+    `;
+    el.style.display = 'block';
+  }
+
+  function appendAdminMsg(role, content, traces = [], provider = '', status = 'ok', errorCode = '') {
     const box = document.getElementById('admin-chat-messages');
     const div = document.createElement('div');
-    div.className = `msg msg-${role}`;
+    const isErr = status === 'error';
+    div.className = `msg msg-${role}${isErr ? ' msg-error' : ''}`;
+    const errPill = isErr ? ` <span class="status-pill status-rejected">${escapeHtml(errorCode || 'error')}</span>` : '';
     const traceHtml = (traces && traces.length) ? `
       <details class="trace-box">
         <summary>Policy Builder Tools (${traces.length})</summary>
@@ -702,7 +976,7 @@
       </details>
     ` : '';
     div.innerHTML = `
-      <div class="msg-meta">${role === 'user' ? 'Admin' : 'Policy Builder Agent'}${provider ? ' · ' + escapeHtml(provider) : ''}</div>
+      <div class="msg-meta">${role === 'user' ? 'Admin' : 'Policy Builder Agent'}${provider ? ' · ' + escapeHtml(provider) : ''}${errPill}</div>
       <div class="msg-body">${escapeHtml(content).replace(/\n/g, '<br/>')}</div>
       ${traceHtml}
     `;
@@ -716,7 +990,7 @@
     const box = document.getElementById('admin-chat-messages');
     box.innerHTML = '';
     if (data.messages && data.messages.length) {
-      for (const m of data.messages) appendAdminMsg(m.role, m.content, m.traces || [], m.provider || '');
+      for (const m of data.messages) appendAdminMsg(m.role, m.content, m.traces || [], m.provider || '', m.status || 'ok', m.error_code || '');
     } else {
       appendAdminMsg('assistant', 'Hello Admin! Upload a policy document or tell me what refund rules to create or modify.');
     }
@@ -747,10 +1021,11 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        appendAdminMsg('assistant', `Error: ${data.detail || 'Failed'}`);
+        appendAdminMsg('assistant', `Error: ${data.detail || 'Failed'}`, [], '', 'error', 'failed');
       } else {
-        appendAdminMsg('assistant', data.reply, data.traces || [], data.provider || '');
+        appendAdminMsg('assistant', data.reply, data.traces || [], data.provider || '', 'ok', '');
         if (data.active_policy) renderPolicyEditor(data.active_policy, data.versions);
+        if (data.latest_policy) renderGapReport(data.latest_policy);
       }
     } finally {
       btn.disabled = false;
@@ -774,10 +1049,11 @@
       const res = await fetch('/api/admin/policy/upload', { method: 'POST', body: formData });
       const data = await res.json();
       if (!res.ok) {
-        appendAdminMsg('assistant', `Upload Error: ${data.detail || 'Failed'}`);
+        appendAdminMsg('assistant', `Upload Error: ${data.detail || 'Failed'}`, [], '', 'error', 'failed');
       } else {
         appendAdminMsg('assistant', `Uploaded policy processed:\n${data.reply}`, data.traces || []);
         if (data.active_policy) renderPolicyEditor(data.active_policy, data.versions);
+        if (data.latest_policy) renderGapReport(data.latest_policy);
       }
     } finally {
       btn.disabled = false;
@@ -785,9 +1061,59 @@
     }
   }
 
+  let lastAdminPendingIds = new Set();
+
+  function renderAdminNotificationBanner(pendingItems) {
+    const el = document.getElementById('admin-notifications');
+    if (!pendingItems || !pendingItems.length) {
+      el.innerHTML = '';
+      return;
+    }
+    const latest = pendingItems[0];
+    el.innerHTML = `
+      <div class="notif-banner notif-warn" style="margin-bottom: 14px;">
+        <div>
+          <span class="pulse-dot"></span>
+          <strong>${pendingItems.length} Pending Refund Approval${pendingItems.length > 1 ? 's' : ''}:</strong>
+          Latest: <strong>${escapeHtml(latest.order_id)}</strong> (${escapeHtml(latest.customer_name)}, ${escapeHtml(latest.sku)}, ₹${latest.amount})
+        </div>
+        <button type="button" class="btn btn-primary btn-xs" onclick="openApprovalsFromPing()">Review Approvals</button>
+      </div>
+    `;
+  }
+
+  async function openApprovalsFromPing() {
+    switchTab('approvals');
+    await loadApprovals();
+  }
+
+  async function pollAdminNotifications() {
+    try {
+      const res = await fetch('/api/admin/notifications');
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.pending_items || [];
+      const badge = document.getElementById('pending-badge');
+      badge.textContent = data.pending_count || 0;
+      badge.classList.toggle('tab-count-alert', (data.pending_count || 0) > 0);
+      renderAdminNotificationBanner(items);
+
+      const currentIds = new Set(items.map(i => i.id));
+      const hasNew = items.some(i => !lastAdminPendingIds.has(i.id));
+      if (hasNew && lastAdminPendingIds.size > 0) {
+        await Promise.all([loadApprovals(), loadOverview()]);
+      }
+      lastAdminPendingIds = currentIds;
+    } catch (_) {
+      // ignore transient polling errors
+    }
+  }
+
   loadOverview();
   loadApprovals();
   renderPolicyEditor(currentPolicy, currentVersions);
   loadAdminChat();
+  pollAdminNotifications();
+  setInterval(pollAdminNotifications, 5000);
 </script>
 {% endblock %}

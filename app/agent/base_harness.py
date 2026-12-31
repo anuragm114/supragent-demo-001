@@ -91,6 +91,7 @@ class BaseAgentHarness:
                     role="assistant",
                     content=response.text,
                     tool_calls=response.tool_calls,
+                    provider_parts=response.raw_assistant_parts,
                 )
             )
 

@@ -59,3 +59,19 @@ def test_search_policy_reflects_newly_uploaded_policy_immediately(temp_db: Path)
     assert hits["policy_version"] == 2
     combined = " ".join(m["content"].lower() for m in hits["matches"])
     assert "restocking fee" in combined
+
+
+def test_scope_filtered_search_and_capability_extension_indexes(temp_db: Path):
+    from app.policy.vector_store import search_capabilities_index, search_extension_recipes_index
+
+    ctx = SupportToolContext(customer_id="CU-1", db_path=temp_db)
+    cancel_hits = search_policy(ctx, "processing shipped", scope="cancel", top_k=3)
+    assert all(m["action_scope"] in ("cancel", "general") for m in cancel_hits["matches"])
+    assert any("enforcement_status" in m for m in cancel_hits["matches"])
+
+    cap_hits = search_capabilities_index("store credit cash refund")
+    assert any(c["identifier"] == "store_credit" for c in cap_hits)
+
+    recipe_hits = search_extension_recipes_index("vip gold loyalty tier customer")
+    assert any(r["key"] == "customer_tier" for r in recipe_hits)
+

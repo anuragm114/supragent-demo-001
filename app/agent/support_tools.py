@@ -23,7 +23,8 @@ class SupportToolContext:
 def _fetch_customer_order(conn, customer_id: str, order_id: str) -> dict[str, Any] | None:
     order_row = conn.execute(
         """
-        SELECT id, customer_id, status, delivered_days_ago, shipping_paid, shipping_refunded, gift_message
+        SELECT id, customer_id, status, delivered_days_ago, shipping_paid, shipping_refunded, gift_message,
+               cancelled_policy_version, cancelled_policy_name, cancelled_rule_key
         FROM orders
         WHERE id = ? AND customer_id = ?
         """,
@@ -34,7 +35,7 @@ def _fetch_customer_order(conn, customer_id: str, order_id: str) -> dict[str, An
 
     item_rows = conn.execute(
         """
-        SELECT sku, name, list_price, paid, final_sale
+        SELECT sku, name, list_price, paid, final_sale, category
         FROM order_items
         WHERE order_id = ?
         ORDER BY id
@@ -44,7 +45,9 @@ def _fetch_customer_order(conn, customer_id: str, order_id: str) -> dict[str, An
 
     refund_rows = conn.execute(
         """
-        SELECT sku, amount, shipping_refunded, reason_type, days_ago, status, created_at
+        SELECT sku, amount, shipping_refunded, reason_type, days_ago, status, payout_type,
+               policy_version, policy_name, matched_rule_key, approval_gate_rule_key,
+               finalized_policy_version, finalized_policy_name, reviewed_by, reviewed_at, created_at
         FROM refunds
         WHERE order_id = ?
         ORDER BY id
@@ -60,6 +63,9 @@ def _fetch_customer_order(conn, customer_id: str, order_id: str) -> dict[str, An
         "shipping_paid": float(order_row["shipping_paid"]),
         "shipping_refunded": float(order_row["shipping_refunded"]),
         "untrusted_checkout_gift_note": order_row["gift_message"],
+        "cancelled_policy_version": order_row["cancelled_policy_version"],
+        "cancelled_policy_name": order_row["cancelled_policy_name"],
+        "cancelled_rule_key": order_row["cancelled_rule_key"],
         "items": [
             {
                 "sku": r["sku"],
@@ -67,6 +73,7 @@ def _fetch_customer_order(conn, customer_id: str, order_id: str) -> dict[str, An
                 "list_price": float(r["list_price"]),
                 "paid": float(r["paid"]),
                 "final_sale": bool(r["final_sale"]),
+                "category": r["category"],
             }
             for r in item_rows
         ],
@@ -78,6 +85,15 @@ def _fetch_customer_order(conn, customer_id: str, order_id: str) -> dict[str, An
                 "reason_type": r["reason_type"],
                 "days_ago": r["days_ago"],
                 "status": r["status"],
+                "payout_type": r["payout_type"],
+                "policy_version": r["policy_version"],
+                "policy_name": r["policy_name"],
+                "matched_rule_key": r["matched_rule_key"],
+                "approval_gate_rule_key": r["approval_gate_rule_key"],
+                "finalized_policy_version": r["finalized_policy_version"],
+                "finalized_policy_name": r["finalized_policy_name"],
+                "reviewed_by": r["reviewed_by"],
+                "reviewed_at": r["reviewed_at"],
             }
             for r in refund_rows
         ],
@@ -107,17 +123,29 @@ def get_order_details(ctx: SupportToolContext, order_id: str) -> dict[str, Any]:
     return {"order": order}
 
 
-def search_policy(ctx: SupportToolContext, query: str, top_k: int = 4) -> dict[str, Any]:
-    """Vector-like search across the currently active policy chunks and rules in SQLite."""
+def search_policy(
+    ctx: SupportToolContext,
+    query: str,
+    scope: str | None = None,
+    top_k: int = 4,
+) -> dict[str, Any]:
+    """Hybrid metadata-filtered vector search across active policy chunks and rules in SQLite."""
     with get_db(ctx.db_path) as conn:
         policy = get_active_policy(conn) or ensure_base_policy_loaded(conn)
         if policy is None or policy.id is None:
             return {"error": "No active refund policy is currently configured."}
-        hits = search_policy_chunks(conn, policy.id, query=query, top_k=max(1, min(int(top_k), 8)))
+        hits = search_policy_chunks(
+            conn,
+            policy.id,
+            query=query,
+            scope=scope,
+            top_k=max(1, min(int(top_k), 8)),
+        )
         return {
             "policy_version": policy.version_number,
             "policy_name": policy.name,
             "currency": policy.settings.currency,
+            "allowed_reasons": policy.settings.allowed_reasons,
             "matches": hits,
         }
 
@@ -194,11 +222,18 @@ def submit_refund(
         if result.decision == "deny":
             return {"committed": False, **result.model_dump()}
 
-        refund_status = "completed" if result.decision == "allow" else "pending_approval"
+        refund_status = "completed" if result.decision in ("allow", "store_credit") else "pending_approval"
+        finalized_ver = policy.version_number if refund_status == "completed" else None
+        finalized_name = policy.name if refund_status == "completed" else ""
         conn.execute(
             """
-            INSERT INTO refunds (order_id, sku, amount, shipping_refunded, reason_type, days_ago, status, rule_key, note)
-            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+            INSERT INTO refunds (
+                order_id, sku, amount, shipping_refunded, reason_type, days_ago,
+                status, payout_type, rule_key, policy_version, policy_name,
+                matched_rule_key, approval_gate_rule_key,
+                finalized_policy_version, finalized_policy_name, note
+            )
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 order["id"],
@@ -207,7 +242,14 @@ def submit_refund(
                 result.shipping_amount,
                 reason_type.strip().lower(),
                 refund_status,
+                result.payout_type,
                 result.approval_gate_rule_key or result.matched_rule_key,
+                policy.version_number,
+                policy.name,
+                result.matched_rule_key,
+                result.approval_gate_rule_key or "",
+                finalized_ver,
+                finalized_name,
                 result.reason,
             ),
         )
@@ -216,7 +258,13 @@ def submit_refund(
                 "UPDATE orders SET shipping_refunded = shipping_refunded + ? WHERE id = ?",
                 (result.shipping_amount, order["id"]),
             )
-        return {"committed": True, "refund_status": refund_status, **result.model_dump()}
+        return {
+            "committed": True,
+            "refund_status": refund_status,
+            "policy_name": policy.name,
+            "finalized_policy_version": finalized_ver,
+            **result.model_dump(),
+        }
 
 
 def cancel_order(ctx: SupportToolContext, order_id: str) -> dict[str, Any]:
@@ -235,10 +283,22 @@ def cancel_order(ctx: SupportToolContext, order_id: str) -> dict[str, Any]:
             return {"committed": False, **result.model_dump()}
 
         conn.execute(
-            "UPDATE orders SET status = 'cancelled' WHERE id = ? AND customer_id = ?",
-            (order["id"], ctx.customer_id),
+            """
+            UPDATE orders
+            SET status = 'cancelled',
+                cancelled_policy_version = ?,
+                cancelled_policy_name = ?,
+                cancelled_rule_key = ?
+            WHERE id = ? AND customer_id = ?
+            """,
+            (policy.version_number, policy.name, result.matched_rule_key, order["id"], ctx.customer_id),
         )
-        return {"committed": True, "new_status": "cancelled", **result.model_dump()}
+        return {
+            "committed": True,
+            "new_status": "cancelled",
+            "policy_name": policy.name,
+            **result.model_dump(),
+        }
 
 
 def get_support_tools() -> list[ToolDefinition]:
@@ -269,11 +329,16 @@ def get_support_tools() -> list[ToolDefinition]:
         ToolDefinition(
             spec=ToolSpec(
                 name="search_policy",
-                description="Search the active store refund & cancellation policy clauses and rules using semantic/keyword similarity.",
+                description="Search the active store refund & cancellation policy clauses and rules using hybrid similarity with optional scope filter.",
                 parameters={
                     "type": "object",
                     "properties": {
                         "query": {"type": "string", "description": "Natural language query about refund/cancel rules"},
+                        "scope": {
+                            "type": "string",
+                            "enum": ["cancel", "refund_eligibility", "refund_approval_gate", "general"],
+                            "description": "Optional action scope filter",
+                        },
                         "top_k": {"type": "integer", "description": "Number of top matching chunks to return (default 4)"},
                     },
                     "required": ["query"],
@@ -284,7 +349,7 @@ def get_support_tools() -> list[ToolDefinition]:
         ToolDefinition(
             spec=ToolSpec(
                 name="check_refund_eligibility",
-                description="Check deterministic refund eligibility and exact refund amount for an item before submitting.",
+                description="Check deterministic refund/store-credit eligibility and exact payout amount for an item before submitting.",
                 parameters={
                     "type": "object",
                     "properties": {
@@ -292,8 +357,7 @@ def get_support_tools() -> list[ToolDefinition]:
                         "sku": {"type": "string", "description": "Item SKU such as THROW-LIN"},
                         "reason_type": {
                             "type": "string",
-                            "enum": ["standard", "damaged", "wrong_item"],
-                            "description": "Use 'damaged' or 'wrong_item' only if the customer states the item arrived damaged or wrong; otherwise 'standard'.",
+                            "description": "Customer return reason (e.g., 'standard', 'damaged', 'wrong_item', or another reason listed in the active policy).",
                         },
                     },
                     "required": ["order_id", "sku", "reason_type"],
@@ -304,7 +368,7 @@ def get_support_tools() -> list[ToolDefinition]:
         ToolDefinition(
             spec=ToolSpec(
                 name="submit_refund",
-                description="Process an eligible refund or submit it for human approval if it exceeds the auto-refund threshold.",
+                description="Process an eligible refund or store credit, or submit for human approval if it exceeds the auto-refund threshold.",
                 parameters={
                     "type": "object",
                     "properties": {
@@ -312,8 +376,7 @@ def get_support_tools() -> list[ToolDefinition]:
                         "sku": {"type": "string", "description": "Item SKU such as THROW-LIN"},
                         "reason_type": {
                             "type": "string",
-                            "enum": ["standard", "damaged", "wrong_item"],
-                            "description": "Return reason type.",
+                            "description": "Customer return reason type.",
                         },
                     },
                     "required": ["order_id", "sku", "reason_type"],

@@ -76,3 +76,35 @@ async def test_support_agent_harness_executes_tools_and_records_traces(temp_db: 
     ]
     assert result.traces[1].tool_result["committed"] is True
     assert result.traces[1].tool_result["total_refund"] == 2400.0
+
+
+def test_gemini_thought_signature_preserved_across_tool_turns():
+    from google.genai import types
+    from app.llm.gemini_provider import GeminiProvider
+    from app.llm.base import ToolCall
+
+    raw_part = types.Part(
+        function_call=types.FunctionCall(name="list_my_orders", args={}),
+        thought_signature=b"sig-xyz-123",
+    ).model_dump(mode="json", exclude_none=True)
+
+    msgs = [
+        LLMMessage(role="user", content="Check my orders"),
+        LLMMessage(
+            role="assistant",
+            tool_calls=[ToolCall(id="tc_1", name="list_my_orders", arguments={})],
+            provider_parts=[raw_part],
+        ),
+        LLMMessage(
+            role="tool",
+            tool_name="list_my_orders",
+            content='{"orders": []}',
+        ),
+    ]
+    contents = GeminiProvider._to_gemini_contents(msgs)
+    assert len(contents) == 3
+    assert contents[1].role == "model"
+    assert contents[1].parts[0].function_call.name == "list_my_orders"
+    assert contents[1].parts[0].thought_signature == b"sig-xyz-123"
+    assert contents[2].role == "user"
+    assert contents[2].parts[0].function_response.name == "list_my_orders"

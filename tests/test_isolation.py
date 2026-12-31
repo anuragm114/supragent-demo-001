@@ -69,14 +69,66 @@ def test_api_customer_and_admin_isolation(client: TestClient, temp_db: Path):
     # Admin cannot hit customer-only /api/orders
     assert client.get("/api/orders").status_code == 401
 
-    # Admin sees TH-1005 pending approval and approves it
+    # Admin sees TH-1005 pending approval initiated under v1
     approvals = client.get("/api/admin/approvals").json()["approvals"]
     pending = [a for a in approvals if a["order_id"] == "TH-1005" and a["status"] == "pending_approval"]
     assert len(pending) == 1
+    assert pending[0]["policy_version"] == 1
+    assert pending[0]["matched_rule_key"] == "allow_standard_window"
+    assert pending[0]["approval_gate_rule_key"] == "require_human_approval_over_limit"
+    assert pending[0]["finalized_policy_version"] is None
+
+    # Admin notifications endpoint sees TH-1005 pending approval
+    admin_notifs = client.get("/api/admin/notifications").json()
+    assert admin_notifs["pending_count"] == 1
+    assert admin_notifs["pending_items"][0]["order_id"] == "TH-1005"
+
+    # Switch active policy to v2 before admin finalizes approval -> audit captures init v1 vs final v2
+    v1_pol = client.get("/api/admin/policy").json()["active_policy"]
+    client.post(
+        "/api/admin/policy/save",
+        json={
+            "name": "Updated Policy Before Approval",
+            "raw_document": v1_pol["raw_document"],
+            "settings": v1_pol["settings"],
+            "rules": v1_pol["rules"],
+            "activate": True,
+        },
+    )
 
     decide = client.post(
         f"/api/admin/approvals/{pending[0]['id']}/decide",
         json={"decision": "approve"},
     )
     assert decide.status_code == 200
-    assert decide.json()["status"] == "completed"
+    decide_data = decide.json()
+    assert decide_data["status"] == "completed"
+    assert decide_data["initiated_policy_version"] == 1
+    assert decide_data["finalized_policy_version"] == 2
+    assert decide_data["finalized_policy_name"] == "Updated Policy Before Approval"
+
+    # Admin pending notifications now drop to 0
+    assert client.get("/api/admin/notifications").json()["pending_count"] == 0
+
+    # Re-fetch approvals and verify both policy versions are persisted
+    updated_row = next(
+        a for a in client.get("/api/admin/approvals").json()["approvals"] if a["id"] == pending[0]["id"]
+    )
+    assert updated_row["policy_version"] == 1
+    assert updated_row["finalized_policy_version"] == 2
+
+    # CU-1 cannot see or ack CU-3's notification
+    client.post("/login", data={"email": "meera@example.com", "password": "testpass123"})
+    assert client.get("/api/notifications").json()["notifications"] == []
+    assert client.post(f"/api/notifications/{pending[0]['id']}/ack").status_code == 404
+
+    # CU-3 polls /api/notifications, receives approval notification, and acks it
+    client.post("/login", data={"email": "shabnam@example.com", "password": "testpass123"})
+    cu3_notifs = client.get("/api/notifications").json()["notifications"]
+    assert len(cu3_notifs) == 1
+    assert cu3_notifs[0]["order_id"] == "TH-1005"
+    assert cu3_notifs[0]["finalized_policy_version"] == 2
+
+    ack = client.post(f"/api/notifications/{pending[0]['id']}/ack")
+    assert ack.status_code == 200
+    assert client.get("/api/notifications").json()["notifications"] == []

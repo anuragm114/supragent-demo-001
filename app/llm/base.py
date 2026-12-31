@@ -22,6 +22,7 @@ class ToolCall(BaseModel):
     id: str
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+    thought_signature: str | None = None
 
 
 class LLMMessage(BaseModel):
@@ -32,6 +33,7 @@ class LLMMessage(BaseModel):
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
     tool_name: str | None = None
+    provider_parts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class LLMResponse(BaseModel):
@@ -39,6 +41,7 @@ class LLMResponse(BaseModel):
 
     text: str = ""
     tool_calls: list[ToolCall] = Field(default_factory=list)
+    raw_assistant_parts: list[dict[str, Any]] = Field(default_factory=list)
     provider: str = ""
     model: str = ""
 

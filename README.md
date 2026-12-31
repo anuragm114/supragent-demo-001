@@ -12,10 +12,11 @@ It is seeded from [`orders.json`](orders.json) and bootstrapped from [`refund-po
 1. **Dual-Agent Architecture on a Shared Base Harness (`app/agent/base_harness.py`)**:
    - **Customer Support Agent (`SupportAgent`)**: Answers customer return/refund/cancellation questions, checks orders, searches policy clauses, evaluates deterministic refund rules, and commits refunds or cancellations.
    - **Admin Policy Builder Agent (`PolicyBuilderAgent`)**: Creates or modifies structured refund/cancellation policies from uploaded `.md`/`.txt` documents or natural-language admin chat instructions, validating and persisting them with zero downtime.
-2. **Data-Driven Policy Engine + Local Vector-Like Search (`app/policy/`)**:
-   - **Deterministic Rule Engine (`engine.py`)**: Evaluates persisted SQLite `policy_rules` in priority order (status checks, duplicate refund checks, final-sale rules, 30/90-day windows, `paid` vs `list_price`, shipping inclusion, and `> ₹5,000` human-approval gating). Immune to LLM math errors and prompt injections (e.g., `TH-1012` `gift_message`).
-   - **Zero-Dependency Vector-Like Tool (`vector_store.py`)**: Splits policy documents and structured rules into TF-IDF cosine-similarity `policy_chunks` in SQLite so the Support Agent's `search_policy` tool always queries the latest active policy immediately.
-   - **Zero-Downtime Hot Reload & Versioning (`store.py`)**: Bootstraps from `app/policy_config.yaml` and `refund-policy.md` if no active policy exists yet, preserves admin edits in SQLite, validates changes before activation, and supports one-click version rollback.
+2. **Data-Driven Policy Engine + Hybrid Vector-Like Search (`app/policy/`)**:
+   - **Capability Registry (`capabilities.py`) & Deterministic Rule Engine (`engine.py`)**: Evaluates persisted SQLite `policy_rules` in priority order (status checks, duplicate refund checks, final-sale rules, 30/90-day windows, `paid` vs `list_price`, shipping inclusion, store credit, flat deductions, dynamic reason aliases, and `> ₹5,000` human-approval gating). Immune to LLM math errors and prompt injections (e.g., `TH-1012` `gift_message`).
+   - **Zero-Dependency Hybrid Vector-Like Tooling (`vector_store.py`)**: Indexes metadata-tagged policy clauses/rules (`chunk_type`, `action_scope`, `enforcement_status`), supported engine capabilities (`search_capabilities`), and extension blueprints (`search_extension_recipes`) into SQLite for instant retrieval.
+   - **Clause Gap Detection & Zero-Downtime Hot Reload (`store.py`, `policy_agent.py`)**: Decomposes uploaded policy docs into `implementable`, `partial_fallback`, or `unimplementable` clauses. If a document requires unsupported fields/tools, it holds the upload as an inactive draft with a structured `PolicyGapReport` explaining what needs to be extended while keeping the live policy intact.
+   - **Reliable Chat & Error Persistence**: Every customer and admin chat turn—including failed turns from missing API keys or provider errors (`status='error'`)—is persisted in SQLite and visible in Admin **Customer Chats**.
 3. **Swappable LLM Providers (`app/llm/`)**:
    - Configured directly via `.env` (`LLM_PROVIDER=gemini` or `grok`) behind `BaseLLMProvider`.
    - Implementations for **Google Gemini** (`google-genai`) and **xAI Grok** (`httpx` against `/v1/chat/completions`).
@@ -111,17 +112,18 @@ Log in using any sample customer email (quick-fill buttons are provided on `/log
 
 In the chat view:
 - The left sidebar shows **only** the logged-in customer's orders and updates live after refunds/cancellations.
-- Expand **Harness & Policy Trace** under any assistant reply to inspect tool calls, vector `search_policy` results, and deterministic `PolicyEngine` outputs.
+- A 5-second notification poll (`/api/notifications`) alerts the customer with a dismissible banner and refreshes their order sidebar as soon as an admin approves or rejects a pending refund.
+- Internal tool call traces (**Harness & Policy Trace**) are kept hidden from customers and recorded only for Admin inspection in `/admin`.
 
 ### 2. Admin Console (`/admin/login` -> `/admin`)
 Log in with `ADMIN_EMAIL` (`admin@tamarindhome.local`) and `ADMIN_PASSWORD` (`admin123`). The Admin Console is organized into four focused tabs:
 - **Bird's-Eye Overview**: High-level KPIs (customers, orders by status, pending approvals, completed refunds, support chats), per-customer summary table, and a filterable table of all orders across all customers.
-- **Refund Approvals**: Approve or reject `pending_approval` refunds (such as `TH-1005` at ₹12,000).
+- **Refund Approvals**: Live 5-second polling (`/api/admin/notifications`) pings the Admin Console whenever a new `pending_approval` refund arrives; approve or reject `> threshold` requests (such as `TH-1005` at ₹12,000) with initiation and finalization policy audit tracking.
 - **Customer Chats**: Filterable list of all customer support conversations with full message transcripts, collapsible **Harness & Policy Trace** details, and each customer's live order/refund status strip.
 - **Policy Studio**:
   - **Policy Builder Agent (Upload / Chat)**: Upload `.md`/`.txt` policy docs (such as [`data/alt-refund-policy.md`](data/alt-refund-policy.md)) or chat with the Policy Builder Agent to create/update rules live.
   - **Manual Rules & Settings**: Edit global settings and individual rule entries and click **Save & Activate Policy** without restarting.
-  - **Version History & Rollback**: Activate/rollback any prior policy version or **Reset Policy to Base** (`app/policy_config.yaml` + `refund-policy.md`).
+  - **Version History & Rollback**: Click any saved policy version (`v1`, `v2`, ...) to inspect its settings, rules, raw document, orders/refunds handled under it (initiation vs. finalization), and customer chat turns + tool traces before rolling out, rolling back, loading into the editor, or resetting to base (`app/policy_config.yaml` + `refund-policy.md`).
 - **Reset Demo Orders**: Top-bar admin button to restore `orders.json` seed customers, orders, refunds, and customer chats without overwriting persisted policies.
 
 ### 3. Exploring the Alternative Policy (`data/alt-refund-policy.md`)

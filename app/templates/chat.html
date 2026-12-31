@@ -29,6 +29,7 @@
     </aside>
 
     <main class="chat-pane">
+      <div id="customer-notifications" class="notif-stack"></div>
       <div id="chat-messages" class="chat-messages"></div>
       <form id="chat-form" class="chat-input-bar" onsubmit="sendMessage(event)">
         <input id="chat-input" type="text" placeholder="Ask about a return, refund, damaged item, or cancellation (e.g., 'I want to return TH-1001')..." autocomplete="off" required />
@@ -63,11 +64,16 @@
       `).join('');
 
       const refundsHtml = (o.refunds && o.refunds.length)
-        ? o.refunds.map(r => `
-            <div class="refund-pill status-${escapeHtml(r.status)}">
-              Refund ${escapeHtml(r.sku)}: ₹${r.amount} (${escapeHtml(r.status)})
-            </div>
-          `).join('')
+        ? o.refunds.map(r => {
+            const polTag = r.policy_version ? ` · Policy v${r.policy_version}` : '';
+            const finTag = (r.finalized_policy_version && r.finalized_policy_version !== r.policy_version)
+              ? ` -> Final v${r.finalized_policy_version}` : '';
+            return `
+              <div class="refund-pill status-${escapeHtml(r.status)}">
+                ${escapeHtml(r.payout_type === 'store_credit' ? 'Store Credit' : 'Refund')} ${escapeHtml(r.sku)}: ₹${r.amount} (${escapeHtml(r.status)}${polTag}${finTag})
+              </div>
+            `;
+          }).join('')
         : '';
 
       const deliveredText = o.delivered_days_ago !== null && o.delivered_days_ago !== undefined
@@ -88,30 +94,15 @@
     }).join('');
   }
 
-  function renderTraceHtml(traces) {
-    if (!traces || traces.length === 0) return '';
-    const rows = traces.map(t => `
-      <div class="trace-step">
-        <div><strong>Step ${t.step_index}:</strong> <code>${escapeHtml(t.tool_name)}</code></div>
-        <pre>${escapeHtml(JSON.stringify({ args: t.tool_args, result: t.tool_result }, null, 2))}</pre>
-      </div>
-    `).join('');
-    return `
-      <details class="trace-box">
-        <summary>Harness &amp; Policy Trace (${traces.length} tool call${traces.length > 1 ? 's' : ''})</summary>
-        ${rows}
-      </details>
-    `;
-  }
-
-  function appendMessage(role, content, traces = [], provider = '') {
+  function appendMessage(role, content, provider = '', status = 'ok', errorCode = '') {
     const box = document.getElementById('chat-messages');
     const div = document.createElement('div');
-    div.className = `msg msg-${role}`;
+    const isErr = status === 'error';
+    div.className = `msg msg-${role}${isErr ? ' msg-error' : ''}`;
+    const errPill = isErr ? ` <span class="status-pill status-rejected">${escapeHtml(errorCode || 'error')}</span>` : '';
     div.innerHTML = `
-      <div class="msg-meta">${role === 'user' ? 'You' : 'Support Agent'}${provider ? ' · ' + escapeHtml(provider) : ''}</div>
+      <div class="msg-meta">${role === 'user' ? 'You' : 'Support Agent'}${provider ? ' · ' + escapeHtml(provider) : ''}${errPill}</div>
       <div class="msg-body">${escapeHtml(content).replace(/\n/g, '<br/>')}</div>
-      ${renderTraceHtml(traces)}
     `;
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
@@ -127,7 +118,7 @@
       const msgRes = await fetch(`/api/conversations/${activeConversationId}/messages`);
       const msgData = await msgRes.json();
       for (const m of msgData.messages) {
-        appendMessage(m.role, m.content, m.traces || [], m.provider || '');
+        appendMessage(m.role, m.content, m.provider || '', m.status || 'ok', m.error_code || '');
       }
     } else {
       appendMessage('assistant', 'Hello {{ customer.name }}! How can I help with your Tamarind Home order today?');
@@ -162,10 +153,11 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        appendMessage('assistant', `Error: ${data.detail || 'Request failed'}`);
+        if (data.conversation_id) activeConversationId = data.conversation_id;
+        appendMessage('assistant', `Error: ${data.detail || 'Request failed'}`, '', 'error', 'failed');
       } else {
         activeConversationId = data.conversation_id;
-        appendMessage('assistant', data.reply, data.traces || [], data.provider || '');
+        appendMessage('assistant', data.reply, data.provider || '', 'ok', '');
         if (data.orders) renderOrders(data.orders);
       }
     } catch (err) {
@@ -176,7 +168,61 @@
     }
   }
 
+  let lastNotifIds = new Set();
+
+  function renderCustomerNotifications(notifs) {
+    const stack = document.getElementById('customer-notifications');
+    if (!notifs || !notifs.length) {
+      stack.innerHTML = '';
+      return;
+    }
+    stack.innerHTML = notifs.map(n => {
+      const approved = n.status === 'completed';
+      const label = n.payout_type === 'store_credit' ? 'store credit' : 'refund';
+      const polTag = n.finalized_policy_version ? ` (Policy v${n.finalized_policy_version})` : '';
+      return `
+        <div class="notif-banner ${approved ? 'notif-ok' : 'notif-err'}">
+          <div>
+            <strong>${approved ? 'Refund Approved' : 'Refund Rejected'}:</strong>
+            Order <strong>${escapeHtml(n.order_id)}</strong> (${escapeHtml(n.sku)}) ${label} of ₹${n.amount}${polTag}.
+          </div>
+          <button type="button" class="btn btn-outline btn-xs" onclick="ackNotification(${n.id})">Dismiss</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function ackNotification(refundId) {
+    await fetch(`/api/notifications/${refundId}/ack`, { method: 'POST' });
+    await pollCustomerNotifications();
+  }
+
+  async function pollCustomerNotifications() {
+    try {
+      const res = await fetch('/api/notifications');
+      if (!res.ok) return;
+      const data = await res.json();
+      const notifs = data.notifications || [];
+      renderCustomerNotifications(notifs);
+
+      const currentIds = new Set(notifs.map(n => n.id));
+      const hasNew = notifs.some(n => !lastNotifIds.has(n.id));
+      if (hasNew) {
+        const ordersRes = await fetch('/api/orders');
+        if (ordersRes.ok) {
+          const ordersData = await ordersRes.json();
+          renderOrders(ordersData.orders);
+        }
+      }
+      lastNotifIds = currentIds;
+    } catch (_) {
+      // ignore transient polling errors
+    }
+  }
+
   renderOrders(initialOrders);
   loadInitialConversation();
+  pollCustomerNotifications();
+  setInterval(pollCustomerNotifications, 5000);
 </script>
 {% endblock %}

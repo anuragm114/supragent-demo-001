@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS orders (
     shipping_paid REAL NOT NULL DEFAULT 0,
     shipping_refunded REAL NOT NULL DEFAULT 0,
     gift_message TEXT NOT NULL DEFAULT '',
+    cancelled_policy_version INTEGER NULL,
+    cancelled_policy_name TEXT NOT NULL DEFAULT '',
+    cancelled_rule_key TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
 );
 
@@ -25,6 +28,7 @@ CREATE TABLE IF NOT EXISTS order_items (
     list_price REAL NOT NULL,
     paid REAL NOT NULL,
     final_sale INTEGER NOT NULL DEFAULT 0,
+    category TEXT NOT NULL DEFAULT 'homeware',
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
 );
 
@@ -37,10 +41,18 @@ CREATE TABLE IF NOT EXISTS refunds (
     reason_type TEXT NOT NULL DEFAULT 'standard',
     days_ago INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'completed',
+    payout_type TEXT NOT NULL DEFAULT 'refund',
     rule_key TEXT NOT NULL DEFAULT '',
+    policy_version INTEGER NULL,
+    policy_name TEXT NOT NULL DEFAULT '',
+    matched_rule_key TEXT NOT NULL DEFAULT '',
+    approval_gate_rule_key TEXT NOT NULL DEFAULT '',
+    finalized_policy_version INTEGER NULL,
+    finalized_policy_name TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
     reviewed_by TEXT NULL,
     reviewed_at TEXT NULL,
+    customer_notified INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
 );
@@ -59,6 +71,10 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     provider TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'ok',
+    error_code TEXT NOT NULL DEFAULT '',
+    policy_version INTEGER NULL,
+    policy_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
 );
@@ -108,6 +124,34 @@ CREATE TABLE IF NOT EXISTS policy_chunks (
     title TEXT NOT NULL,
     content TEXT NOT NULL,
     tfidf_vector_json TEXT NOT NULL,
+    chunk_type TEXT NOT NULL DEFAULT 'clause',
+    action_scope TEXT NOT NULL DEFAULT 'general',
+    enforcement_status TEXT NOT NULL DEFAULT 'enforced',
+    linked_rule_keys_json TEXT NOT NULL DEFAULT '[]',
+    dense_vector_json TEXT NOT NULL DEFAULT '[]',
+    FOREIGN KEY (version_id) REFERENCES policy_versions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS policy_clauses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_id INTEGER NOT NULL,
+    clause_index INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    source_text TEXT NOT NULL,
+    intent TEXT NOT NULL DEFAULT 'refund_eligibility',
+    status TEXT NOT NULL DEFAULT 'implementable',
+    linked_rule_keys_json TEXT NOT NULL DEFAULT '[]',
+    gap_details_json TEXT NOT NULL DEFAULT '{}',
+    FOREIGN KEY (version_id) REFERENCES policy_versions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS policy_gap_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_id INTEGER NOT NULL UNIQUE,
+    has_blocking_gaps INTEGER NOT NULL DEFAULT 0,
+    summary TEXT NOT NULL DEFAULT '',
+    gaps_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (version_id) REFERENCES policy_versions(id) ON DELETE CASCADE
 );
 
@@ -118,3 +162,4 @@ CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_role, 
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_policy_rules_version ON policy_rules(version_id, action_scope, priority);
 CREATE INDEX IF NOT EXISTS idx_policy_chunks_version ON policy_chunks(version_id);
+CREATE INDEX IF NOT EXISTS idx_policy_clauses_version ON policy_clauses(version_id);
