@@ -1,4 +1,6 @@
-# Tamarind Home — Recruiter Quickstart & Demo Guide
+# Tamarind Home — Quickstart & Demo Guide
+
+[video](https://drive.google.com/drive/folders/1HVYOFqkNv8vvPmryIL2hXVOgOHl2ueib?usp=sharing)
 
 A fast, self-contained guide to running and testing the **Tamarind Home Refund Policy Chatbot** (FastAPI, Jinja2, SQLite, `uv`, Gemini/Grok).
 
