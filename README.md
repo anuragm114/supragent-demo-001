@@ -114,13 +114,15 @@ In the chat view:
 - Expand **Harness & Policy Trace** under any assistant reply to inspect tool calls, vector `search_policy` results, and deterministic `PolicyEngine` outputs.
 
 ### 2. Admin Console (`/admin/login` -> `/admin`)
-Log in with `ADMIN_EMAIL` (`admin@tamarindhome.local`) and `ADMIN_PASSWORD` (`admin123`):
-- **Refund Approval Queue**: Approve or reject `pending_approval` refunds (such as `TH-1005` at ₹12,000).
-- **Reset Demo Orders**: Admin-only button to restore `orders.json` seed customers, orders, refunds, and customer chats without overwriting persisted policies.
-- **Upload Policy Doc**: Upload any `.md` or `.txt` policy file; the **Policy Builder Agent** converts it into structured rules, indexes vector chunks, and activates it live. A sample alternative policy is included at [`data/alt-refund-policy.md`](data/alt-refund-policy.md) (14-day window, 15% restocking fee, ₹8,000 approval limit, final-sale exception for damaged items, and `LAMP-FLR` restriction) to test live policy switching.
-- **Policy Builder Chat**: Chat with the Policy Builder Agent to add, edit, or delete rules conversationally (e.g., *"Raise the approval threshold to 8000"*).
-- **Manual Rule & Settings Editor**: Manually edit settings, add/modify/toggle/delete rule entries, and click **Save & Activate Policy**—no server restart required.
-- **Version History & Rollback**: Switch back to any prior policy version or click **Reset Policy to Base** to re-import `app/policy_config.yaml` and `refund-policy.md`.
+Log in with `ADMIN_EMAIL` (`admin@tamarindhome.local`) and `ADMIN_PASSWORD` (`admin123`). The Admin Console is organized into four focused tabs:
+- **Bird's-Eye Overview**: High-level KPIs (customers, orders by status, pending approvals, completed refunds, support chats), per-customer summary table, and a filterable table of all orders across all customers.
+- **Refund Approvals**: Approve or reject `pending_approval` refunds (such as `TH-1005` at ₹12,000).
+- **Customer Chats**: Filterable list of all customer support conversations with full message transcripts, collapsible **Harness & Policy Trace** details, and each customer's live order/refund status strip.
+- **Policy Studio**:
+  - **Policy Builder Agent (Upload / Chat)**: Upload `.md`/`.txt` policy docs (such as [`data/alt-refund-policy.md`](data/alt-refund-policy.md)) or chat with the Policy Builder Agent to create/update rules live.
+  - **Manual Rules & Settings**: Edit global settings and individual rule entries and click **Save & Activate Policy** without restarting.
+  - **Version History & Rollback**: Activate/rollback any prior policy version or **Reset Policy to Base** (`app/policy_config.yaml` + `refund-policy.md`).
+- **Reset Demo Orders**: Top-bar admin button to restore `orders.json` seed customers, orders, refunds, and customer chats without overwriting persisted policies.
 
 ### 3. Exploring the Alternative Policy (`data/alt-refund-policy.md`)
 To see the **Policy Builder Agent** and zero-downtime hot reload in action:

@@ -12,109 +12,207 @@
       </span>
     </div>
     <div class="topbar-actions">
-      <a href="/login" class="btn btn-secondary">Customer Login</a>
-      <button type="button" class="btn btn-secondary" onclick="resetDemoOrders()">Reset Demo Orders</button>
-      <button type="button" class="btn btn-secondary" onclick="resetPolicyToBase()">Reset Policy to Base</button>
+      <a href="/login" class="btn btn-secondary btn-sm">Customer Login</a>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="resetDemoOrders()">Reset Demo Orders</button>
       <form method="post" action="/logout" style="display:inline;">
-        <button type="submit" class="btn btn-outline">Logout</button>
+        <button type="submit" class="btn btn-outline btn-sm">Logout</button>
       </form>
     </div>
   </header>
 
-  <div class="admin-grid">
-    <!-- Section 1: Pending Refund Approvals -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Refund Approval Queue (&gt; Threshold)</h2>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="loadApprovals()">Refresh</button>
+  <nav class="tabbar" role="tablist">
+    <button type="button" class="tab-btn active" data-tab="overview" onclick="switchTab('overview')">
+      Bird's-Eye Overview
+    </button>
+    <button type="button" class="tab-btn" data-tab="approvals" onclick="switchTab('approvals')">
+      Refund Approvals <span id="pending-badge" class="tab-count">0</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="chats" onclick="switchTab('chats')">
+      Customer Chats <span id="chats-badge" class="tab-count">0</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="policy" onclick="switchTab('policy')">
+      Policy Studio
+    </button>
+  </nav>
+
+  <main class="tab-content-wrap">
+    <!-- TAB 1: BIRD'S-EYE OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active">
+      <div id="kpi-strip" class="kpi-grid"></div>
+
+      <div class="panel" style="margin-bottom: 16px;">
+        <div class="panel-header">
+          <h2>Customers Status Summary</h2>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="loadOverview()">Refresh</button>
+        </div>
+        <div id="customers-overview-table"></div>
       </div>
-      <div id="approvals-container"></div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h2>All Orders Bird's-Eye View</h2>
+          <div class="row-actions">
+            <select id="filter-order-customer" onchange="renderOrdersTable()">
+              <option value="">All Customers</option>
+            </select>
+            <select id="filter-order-status" onchange="renderOrdersTable()">
+              <option value="">All Statuses</option>
+              <option value="processing">processing</option>
+              <option value="shipped">shipped</option>
+              <option value="delivered">delivered</option>
+              <option value="cancelled">cancelled</option>
+            </select>
+          </div>
+        </div>
+        <div id="orders-overview-table"></div>
+      </div>
     </section>
 
-    <!-- Section 2: Upload Policy Doc & Policy Builder Agent Chat -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Policy Builder Agent (Upload Doc or Chat)</h2>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="clearAdminChat()">New Policy Chat</button>
+    <!-- TAB 2: REFUND APPROVALS -->
+    <section id="tab-approvals" class="tab-panel">
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Refund Approval Queue (&gt; Threshold)</h2>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="loadApprovals()">Refresh</button>
+        </div>
+        <div id="approvals-container"></div>
       </div>
-
-      <form id="upload-form" class="upload-bar" onsubmit="uploadPolicyDoc(event)">
-        <input id="policy-file" type="file" accept=".md,.txt" required />
-        <label class="inline-check">
-          <input id="upload-activate" type="checkbox" checked /> Activate immediately
-        </label>
-        <button id="upload-btn" type="submit" class="btn btn-primary btn-sm">Upload &amp; Build Policy</button>
-      </form>
-
-      <div id="admin-chat-messages" class="chat-messages admin-chat-box"></div>
-
-      <form class="chat-input-bar" onsubmit="sendAdminChat(event)">
-        <input id="admin-chat-input" type="text" placeholder="Ask Policy Builder Agent to create or edit rules (e.g., 'Raise approval limit to 8000')..." required />
-        <button id="admin-send-btn" type="submit" class="btn btn-primary">Send</button>
-      </form>
     </section>
 
-    <!-- Section 3: Manual Rule & Settings Editor -->
-    <section class="panel panel-wide">
-      <div class="panel-header">
-        <h2>Manual Policy Settings &amp; Rule Editor (Zero-Downtime Persist)</h2>
-        <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="addEmptyRule()">+ Add Rule</button>
-          <button type="button" class="btn btn-primary btn-sm" onclick="saveManualPolicy()">Save &amp; Activate Policy</button>
+    <!-- TAB 3: CUSTOMER CHATS -->
+    <section id="tab-chats" class="tab-panel">
+      <div class="panel" style="padding: 0; overflow: hidden;">
+        <div class="chats-shell">
+          <aside class="chats-sidebar">
+            <div class="chats-sidebar-head">
+              <select id="chat-customer-filter" onchange="loadCustomerChats()">
+                <option value="">All Customers</option>
+              </select>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="loadCustomerChats()">Refresh</button>
+            </div>
+            <div id="customer-chats-list" class="chats-list"></div>
+          </aside>
+
+          <div class="chats-detail">
+            <div id="selected-customer-status" class="customer-status-strip">
+              <span class="muted">Select a customer conversation on the left to inspect transcript, tool traces, and live order statuses.</span>
+            </div>
+            <div id="selected-chat-messages" class="chat-messages chats-viewer-box"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: POLICY STUDIO -->
+    <section id="tab-policy" class="tab-panel">
+      <div class="subtab-bar">
+        <button type="button" class="subtab-btn active" data-subtab="builder" onclick="switchPolicySubtab('builder')">
+          Policy Builder Agent (Upload / Chat)
+        </button>
+        <button type="button" class="subtab-btn" data-subtab="editor" onclick="switchPolicySubtab('editor')">
+          Manual Rules &amp; Settings
+        </button>
+        <button type="button" class="subtab-btn" data-subtab="versions" onclick="switchPolicySubtab('versions')">
+          Version History &amp; Rollback
+        </button>
+        <div style="margin-left: auto;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="resetPolicyToBase()">Reset Policy to Base</button>
         </div>
       </div>
 
-      <div id="policy-save-msg"></div>
+      <!-- Subtab A: Builder Agent -->
+      <div id="subtab-builder" class="subtab-panel active">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Policy Builder Agent</h2>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="clearAdminChat()">New Policy Chat</button>
+          </div>
 
-      <div class="form-grid">
-        <label>
-          <span>Policy Name</span>
-          <input id="pol-name" type="text" />
-        </label>
-        <label>
-          <span>Currency</span>
-          <input id="pol-currency" type="text" />
-        </label>
-        <label>
-          <span>Auto-Refund Max Amount</span>
-          <input id="pol-max-amount" type="number" step="0.01" />
-        </label>
-        <label>
-          <span>Cancellable Statuses (comma-sep)</span>
-          <input id="pol-cancel-statuses" type="text" />
-        </label>
-        <label>
-          <span>Refundable Statuses (comma-sep)</span>
-          <input id="pol-refund-statuses" type="text" />
-        </label>
-        <label>
-          <span>Default Deny Message</span>
-          <input id="pol-default-deny" type="text" />
-        </label>
+          <form id="upload-form" class="upload-bar" onsubmit="uploadPolicyDoc(event)">
+            <input id="policy-file" type="file" accept=".md,.txt" required />
+            <label class="inline-check">
+              <input id="upload-activate" type="checkbox" checked /> Activate immediately
+            </label>
+            <button id="upload-btn" type="submit" class="btn btn-primary btn-sm">Upload &amp; Build Policy</button>
+          </form>
+
+          <div id="admin-chat-messages" class="chat-messages admin-chat-box"></div>
+
+          <form class="chat-input-bar" onsubmit="sendAdminChat(event)">
+            <input id="admin-chat-input" type="text" placeholder="Ask Policy Builder Agent to create or edit rules (e.g., 'Raise approval limit to 8000')..." required />
+            <button id="admin-send-btn" type="submit" class="btn btn-primary">Send</button>
+          </form>
+        </div>
       </div>
 
-      <label class="stack" style="margin-top: 12px;">
-        <span>Raw Policy Document (indexed into vector chunks for <code>search_policy</code>)</span>
-        <textarea id="pol-raw-doc" rows="4"></textarea>
-      </label>
+      <!-- Subtab B: Manual Editor -->
+      <div id="subtab-editor" class="subtab-panel">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Manual Policy Settings &amp; Rule Editor (Zero-Downtime Persist)</h2>
+            <div class="row-actions">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="addEmptyRule()">+ Add Rule</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveManualPolicy()">Save &amp; Activate Policy</button>
+            </div>
+          </div>
 
-      <h3 style="margin-top: 16px;">Structured Rules</h3>
-      <div id="rules-editor" class="rules-editor"></div>
-    </section>
+          <div id="policy-save-msg"></div>
 
-    <!-- Section 4: Version History & Rollback -->
-    <section class="panel panel-wide">
-      <div class="panel-header">
-        <h2>Policy Version History &amp; Rollback</h2>
+          <div class="form-grid">
+            <label>
+              <span>Policy Name</span>
+              <input id="pol-name" type="text" />
+            </label>
+            <label>
+              <span>Currency</span>
+              <input id="pol-currency" type="text" />
+            </label>
+            <label>
+              <span>Auto-Refund Max Amount</span>
+              <input id="pol-max-amount" type="number" step="0.01" />
+            </label>
+            <label>
+              <span>Cancellable Statuses (comma-sep)</span>
+              <input id="pol-cancel-statuses" type="text" />
+            </label>
+            <label>
+              <span>Refundable Statuses (comma-sep)</span>
+              <input id="pol-refund-statuses" type="text" />
+            </label>
+            <label>
+              <span>Default Deny Message</span>
+              <input id="pol-default-deny" type="text" />
+            </label>
+          </div>
+
+          <label class="stack" style="margin-top: 12px;">
+            <span>Raw Policy Document (indexed into vector chunks for <code>search_policy</code>)</span>
+            <textarea id="pol-raw-doc" rows="4"></textarea>
+          </label>
+
+          <h3 style="margin-top: 16px;">Structured Rules</h3>
+          <div id="rules-editor" class="rules-editor"></div>
+        </div>
       </div>
-      <div id="versions-list"></div>
+
+      <!-- Subtab C: Version History -->
+      <div id="subtab-versions" class="subtab-panel">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Policy Version History &amp; Rollback</h2>
+          </div>
+          <div id="versions-list"></div>
+        </div>
+      </div>
     </section>
-  </div>
+  </main>
 </div>
 
 <script>
   let currentPolicy = {{ policy | tojson }};
   let currentVersions = {{ versions | tojson }};
+  let overviewData = null;
+  let activeChatId = null;
 
   function escapeHtml(text) {
     const div = document.createElement('div');
@@ -122,9 +220,159 @@
     return div.innerHTML;
   }
 
+  function switchTab(tabName) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabName}`));
+    if (tabName === 'overview') loadOverview();
+    if (tabName === 'approvals') loadApprovals();
+    if (tabName === 'chats') loadCustomerChats();
+  }
+
+  function switchPolicySubtab(name) {
+    document.querySelectorAll('.subtab-btn').forEach(b => b.classList.toggle('active', b.dataset.subtab === name));
+    document.querySelectorAll('.subtab-panel').forEach(p => p.classList.toggle('active', p.id === `subtab-${name}`));
+  }
+
+  async function loadOverview() {
+    const res = await fetch('/api/admin/overview');
+    overviewData = await res.json();
+    const s = overviewData.summary;
+
+    document.getElementById('pending-badge').textContent = s.pending_approvals_count;
+    document.getElementById('chats-badge').textContent = s.total_customer_conversations;
+
+    document.getElementById('kpi-strip').innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Customers</div>
+        <div class="kpi-value">${s.total_customers}</div>
+        <div class="kpi-sub">${s.total_customer_conversations} support chat(s)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Orders (${s.total_orders})</div>
+        <div class="kpi-value">${s.orders_by_status.delivered || 0} delivered</div>
+        <div class="kpi-sub">${s.orders_by_status.processing || 0} processing · ${s.orders_by_status.shipped || 0} shipped · ${s.orders_by_status.cancelled || 0} cancelled</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Pending Approvals</div>
+        <div class="kpi-value">${s.pending_approvals_count}</div>
+        <div class="kpi-sub">₹${s.pending_approvals_amount} awaiting review</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Completed Refunds</div>
+        <div class="kpi-value">${s.completed_refunds_count}</div>
+        <div class="kpi-sub">₹${s.completed_refunds_amount} refunded</div>
+      </div>
+    `;
+
+    const custSelect = document.getElementById('filter-order-customer');
+    const selectedCust = custSelect.value;
+    custSelect.innerHTML = '<option value="">All Customers</option>' +
+      overviewData.customers.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.id)} · ${escapeHtml(c.name)}</option>`).join('');
+    custSelect.value = selectedCust;
+
+    document.getElementById('customers-overview-table').innerHTML = `
+      <table class="data-table">
+        <thead>
+          <tr><th>Customer</th><th>Orders</th><th>Order Statuses</th><th>Chats</th><th>Refunds</th><th>Pending</th><th>Actions</th></tr>
+        </thead>
+        <tbody>
+          ${overviewData.customers.map(c => `
+            <tr>
+              <td><strong>${escapeHtml(c.name)}</strong> <span class="muted">(${escapeHtml(c.id)})</span><br/><span class="small muted">${escapeHtml(c.email)}</span></td>
+              <td>${c.order_count} <span class="small muted">(₹${c.total_paid})</span></td>
+              <td class="small">
+                <span class="status-pill status-delivered">${c.statuses.delivered} deliv</span>
+                <span class="status-pill status-shipped">${c.statuses.shipped} ship</span>
+                <span class="status-pill status-processing">${c.statuses.processing} proc</span>
+                ${c.statuses.cancelled ? `<span class="status-pill status-cancelled">${c.statuses.cancelled} canc</span>` : ''}
+              </td>
+              <td>${c.conversation_count}</td>
+              <td>${c.completed_refunds} <span class="small muted">(₹${c.completed_refund_amount})</span></td>
+              <td>${c.pending_approvals ? `<span class="status-pill status-pending_approval">${c.pending_approvals} pending</span>` : '<span class="muted">0</span>'}</td>
+              <td class="row-actions">
+                <button class="btn btn-secondary btn-xs" onclick="filterOrdersForCustomer('${escapeHtml(c.id)}')">Orders</button>
+                <button class="btn btn-secondary btn-xs" onclick="openChatsForCustomer('${escapeHtml(c.id)}')">Chats</button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+
+    renderOrdersTable();
+  }
+
+  function filterOrdersForCustomer(customerId) {
+    document.getElementById('filter-order-customer').value = customerId;
+    renderOrdersTable();
+  }
+
+  function openChatsForCustomer(customerId) {
+    document.getElementById('chat-customer-filter').value = customerId;
+    switchTab('chats');
+  }
+
+  function renderOrdersTable() {
+    if (!overviewData) return;
+    const custFilter = document.getElementById('filter-order-customer').value;
+    const statusFilter = document.getElementById('filter-order-status').value;
+    const filtered = overviewData.orders.filter(o =>
+      (!custFilter || o.customer_id === custFilter) &&
+      (!statusFilter || o.status === statusFilter)
+    );
+
+    const el = document.getElementById('orders-overview-table');
+    if (!filtered.length) {
+      el.innerHTML = '<p class="muted">No orders match the current filter.</p>';
+      return;
+    }
+
+    el.innerHTML = `
+      <table class="data-table">
+        <thead>
+          <tr><th>Order</th><th>Customer</th><th>Status</th><th>Delivered</th><th>Items</th><th>Shipping</th><th>Refunds / Approvals</th></tr>
+        </thead>
+        <tbody>
+          ${filtered.map(o => `
+            <tr>
+              <td>
+                <strong>${escapeHtml(o.id)}</strong>
+                ${o.gift_message ? `<div class="small tag-warn" title="${escapeHtml(o.gift_message)}">Has gift note</div>` : ''}
+              </td>
+              <td>${escapeHtml(o.customer_name)}<br/><span class="small muted">${escapeHtml(o.customer_id)}</span></td>
+              <td><span class="status-pill status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span></td>
+              <td>${o.delivered_days_ago !== null && o.delivered_days_ago !== undefined ? `${o.delivered_days_ago}d ago` : '<span class="muted">—</span>'}</td>
+              <td>
+                ${o.items.map(i => `
+                  <div class="small">
+                    <strong>${escapeHtml(i.name)}</strong> (${escapeHtml(i.sku)}) · ₹${i.paid}
+                    ${i.list_price !== i.paid ? `<span class="muted">(list ₹${i.list_price})</span>` : ''}
+                    ${i.final_sale ? '<span class="tag-warn">Final Sale</span>' : ''}
+                  </div>
+                `).join('')}
+              </td>
+              <td class="small">Paid: ₹${o.shipping_paid}${o.shipping_refunded > 0 ? `<br/>Ref: ₹${o.shipping_refunded}` : ''}</td>
+              <td>
+                ${o.refunds.length ? o.refunds.map(r => `
+                  <div class="small" style="margin-bottom:4px;">
+                    <span class="status-pill status-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span>
+                    ${escapeHtml(r.sku)}: ₹${r.amount} (${escapeHtml(r.reason_type)})
+                  </div>
+                `).join('') : '<span class="muted small">None</span>'}
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
   async function loadApprovals() {
     const res = await fetch('/api/admin/approvals');
     const data = await res.json();
+    const pendingCount = (data.approvals || []).filter(a => a.status === 'pending_approval').length;
+    document.getElementById('pending-badge').textContent = pendingCount;
+
     const el = document.getElementById('approvals-container');
     if (!data.approvals || data.approvals.length === 0) {
       el.innerHTML = '<p class="muted">No refund records found.</p>';
@@ -164,6 +412,101 @@
       body: JSON.stringify({ decision }),
     });
     await loadApprovals();
+    await loadOverview();
+  }
+
+  async function loadCustomerChats() {
+    const filterSelect = document.getElementById('chat-customer-filter');
+    const selectedCust = filterSelect.value;
+    const url = selectedCust ? `/api/admin/chats?customer_id=${encodeURIComponent(selectedCust)}` : '/api/admin/chats';
+    const res = await fetch(url);
+    const data = await res.json();
+
+    filterSelect.innerHTML = '<option value="">All Customers</option>' +
+      data.customers.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.id)} · ${escapeHtml(c.name)}</option>`).join('');
+    filterSelect.value = selectedCust;
+
+    if (!selectedCust) {
+      document.getElementById('chats-badge').textContent = (data.chats || []).length;
+    }
+
+    const listEl = document.getElementById('customer-chats-list');
+    if (!data.chats || !data.chats.length) {
+      listEl.innerHTML = '<div style="padding:14px;" class="muted small">No customer chat sessions yet.</div>';
+      document.getElementById('selected-customer-status').innerHTML = '<span class="muted">No conversations to display.</span>';
+      document.getElementById('selected-chat-messages').innerHTML = '';
+      return;
+    }
+
+    listEl.innerHTML = data.chats.map(ch => `
+      <button type="button" class="chat-list-item ${activeChatId === ch.id ? 'active' : ''}" onclick="viewCustomerChat(${ch.id})">
+        <div class="chat-list-top">
+          <strong>${escapeHtml(ch.customer_name)}</strong>
+          <span class="badge badge-subtle">${ch.message_count} msgs</span>
+        </div>
+        <div class="small muted">${escapeHtml(ch.customer_id)} · Conv #${ch.id}</div>
+        <div class="small chat-preview">${escapeHtml(ch.last_message || '(Empty session)')}</div>
+      </button>
+    `).join('');
+
+    const targetId = data.chats.some(c => c.id === activeChatId) ? activeChatId : data.chats[0].id;
+    await viewCustomerChat(targetId);
+  }
+
+  async function viewCustomerChat(conversationId) {
+    activeChatId = conversationId;
+    document.querySelectorAll('.chat-list-item').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('onclick')?.includes(`(${conversationId})`));
+    });
+
+    const res = await fetch(`/api/admin/chats/${conversationId}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const conv = data.conversation;
+
+    const statusStrip = document.getElementById('selected-customer-status');
+    const ordersSummaryHtml = (data.orders || []).map(o => {
+      const refHtml = (o.refunds || []).map(r => `<span class="status-pill status-${escapeHtml(r.status)}">${escapeHtml(r.sku)} ${escapeHtml(r.status)} ₹${r.amount}</span>`).join(' ');
+      return `
+        <span class="mini-order-pill">
+          <strong>${escapeHtml(o.id)}</strong>
+          <span class="status-pill status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>
+          ${refHtml}
+        </span>
+      `;
+    }).join(' ');
+
+    statusStrip.innerHTML = `
+      <div><strong>${escapeHtml(conv.customer_name)}</strong> <span class="muted">(${escapeHtml(conv.customer_id)} · ${escapeHtml(conv.customer_email)})</span></div>
+      <div class="mini-orders-row">${ordersSummaryHtml || '<span class="muted small">No orders</span>'}</div>
+    `;
+
+    const msgBox = document.getElementById('selected-chat-messages');
+    if (!data.messages.length) {
+      msgBox.innerHTML = '<p class="muted">No messages in this conversation yet.</p>';
+      return;
+    }
+    msgBox.innerHTML = data.messages.map(m => {
+      const tracesHtml = (m.traces && m.traces.length) ? `
+        <details class="trace-box">
+          <summary>Harness &amp; Policy Trace (${m.traces.length} tool call${m.traces.length > 1 ? 's' : ''})</summary>
+          ${m.traces.map(t => `
+            <div class="trace-step">
+              <div><strong>Step ${t.step_index}:</strong> <code>${escapeHtml(t.tool_name)}</code></div>
+              <pre>${escapeHtml(JSON.stringify({ args: t.tool_args, result: t.tool_result }, null, 2))}</pre>
+            </div>
+          `).join('')}
+        </details>
+      ` : '';
+      return `
+        <div class="msg msg-${m.role}">
+          <div class="msg-meta">${m.role === 'user' ? escapeHtml(conv.customer_name) : 'Support Agent'}${m.provider ? ' · ' + escapeHtml(m.provider) : ''}</div>
+          <div class="msg-body">${escapeHtml(m.content).replace(/\n/g, '<br/>')}</div>
+          ${tracesHtml}
+        </div>
+      `;
+    }).join('');
+    msgBox.scrollTop = msgBox.scrollHeight;
   }
 
   function renderPolicyEditor(policy, versions) {
@@ -191,7 +534,7 @@
   function renderRulesRows(rules) {
     const container = document.getElementById('rules-editor');
     if (!rules.length) {
-      container.innerHTML = '<p class="muted">No rules defined yet. Click "+ Add Rule" or use the Policy Builder Agent above.</p>';
+      container.innerHTML = '<p class="muted">No rules defined yet. Click "+ Add Rule" or use the Policy Builder Agent.</p>';
       return;
     }
     container.innerHTML = rules.map((r, idx) => `
@@ -227,7 +570,7 @@
     if (!currentPolicy) {
       currentPolicy = { name: 'Custom Policy', raw_document: '', settings: { currency: 'INR', auto_refund_max_amount: 5000, cancellable_statuses: ['processing'], refundable_statuses: ['delivered'], default_deny_message: 'Denied.' }, rules: [] };
     }
-    const rules = collectRulesFromDom(false);
+    const rules = collectRulesFromDom();
     rules.push({
       rule_key: `custom_rule_${rules.length + 1}`,
       name: 'New Custom Rule',
@@ -243,13 +586,13 @@
   }
 
   function removeRuleCard(idx) {
-    const rules = collectRulesFromDom(false);
+    const rules = collectRulesFromDom();
     rules.splice(idx, 1);
     currentPolicy.rules = rules;
     renderRulesRows(rules);
   }
 
-  function collectRulesFromDom(strict = true) {
+  function collectRulesFromDom() {
     const cards = Array.from(document.querySelectorAll('.rule-card'));
     return cards.map(card => ({
       rule_key: card.querySelector('.rule-key').value.trim(),
@@ -267,7 +610,7 @@
     const msgEl = document.getElementById('policy-save-msg');
     msgEl.innerHTML = '';
     try {
-      const rules = collectRulesFromDom(true);
+      const rules = collectRulesFromDom();
       const payload = {
         name: document.getElementById('pol-name').value.trim() || 'Custom Policy',
         raw_document: document.getElementById('pol-raw-doc').value,
@@ -343,7 +686,8 @@
   async function resetDemoOrders() {
     const res = await fetch('/api/admin/reset-orders', { method: 'POST' });
     if (res.ok) {
-      await loadApprovals();
+      activeChatId = null;
+      await Promise.all([loadOverview(), loadApprovals(), loadCustomerChats()]);
     }
   }
 
@@ -441,6 +785,7 @@
     }
   }
 
+  loadOverview();
   loadApprovals();
   renderPolicyEditor(currentPolicy, currentVersions);
   loadAdminChat();
