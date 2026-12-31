@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Admin Login — Tamarind Home{% endblock %}
+{% block body %}
+<div class="auth-wrapper">
+  <div class="auth-card">
+    <div class="brand">Tamarind Home · Admin</div>
+    <h1>Admin Console Login</h1>
+    <p class="muted">Separate admin credentials from <code>.env</code> (<code>ADMIN_EMAIL</code> / <code>ADMIN_PASSWORD</code>).</p>
+
+    {% if error %}
+      <div class="alert alert-error">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="/admin/login" class="stack">
+      <label>
+        <span>Admin Email</span>
+        <input name="email" type="email" required placeholder="admin@tamarindhome.local" />
+      </label>
+      <label>
+        <span>Admin Password</span>
+        <input name="password" type="password" required placeholder="Enter admin password" />
+      </label>
+      <button type="submit" class="btn btn-primary">Sign In to Admin Console</button>
+    </form>
+
+    <div class="auth-footer">
+      <a href="/login">&larr; Back to Customer Simulator Login</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

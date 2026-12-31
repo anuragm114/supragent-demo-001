@@ -1,0 +1,448 @@
+{% extends "base.html" %}
+{% block title %}Admin Console — Tamarind Home{% endblock %}
+{% block body %}
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-inline">Tamarind Home · Admin</span>
+      <span class="badge">{{ admin.email }}</span>
+      <span class="badge badge-subtle">LLM: {{ provider_info.provider }} / {{ provider_info.model }}</span>
+      <span id="active-policy-badge" class="badge badge-subtle">
+        {% if policy %}Policy v{{ policy.version_number }} ({{ policy.name }}){% else %}No Policy{% endif %}
+      </span>
+    </div>
+    <div class="topbar-actions">
+      <a href="/login" class="btn btn-secondary">Customer Login</a>
+      <button type="button" class="btn btn-secondary" onclick="resetDemoOrders()">Reset Demo Orders</button>
+      <button type="button" class="btn btn-secondary" onclick="resetPolicyToBase()">Reset Policy to Base</button>
+      <form method="post" action="/logout" style="display:inline;">
+        <button type="submit" class="btn btn-outline">Logout</button>
+      </form>
+    </div>
+  </header>
+
+  <div class="admin-grid">
+    <!-- Section 1: Pending Refund Approvals -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Refund Approval Queue (&gt; Threshold)</h2>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="loadApprovals()">Refresh</button>
+      </div>
+      <div id="approvals-container"></div>
+    </section>
+
+    <!-- Section 2: Upload Policy Doc & Policy Builder Agent Chat -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Policy Builder Agent (Upload Doc or Chat)</h2>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="clearAdminChat()">New Policy Chat</button>
+      </div>
+
+      <form id="upload-form" class="upload-bar" onsubmit="uploadPolicyDoc(event)">
+        <input id="policy-file" type="file" accept=".md,.txt" required />
+        <label class="inline-check">
+          <input id="upload-activate" type="checkbox" checked /> Activate immediately
+        </label>
+        <button id="upload-btn" type="submit" class="btn btn-primary btn-sm">Upload &amp; Build Policy</button>
+      </form>
+
+      <div id="admin-chat-messages" class="chat-messages admin-chat-box"></div>
+
+      <form class="chat-input-bar" onsubmit="sendAdminChat(event)">
+        <input id="admin-chat-input" type="text" placeholder="Ask Policy Builder Agent to create or edit rules (e.g., 'Raise approval limit to 8000')..." required />
+        <button id="admin-send-btn" type="submit" class="btn btn-primary">Send</button>
+      </form>
+    </section>
+
+    <!-- Section 3: Manual Rule & Settings Editor -->
+    <section class="panel panel-wide">
+      <div class="panel-header">
+        <h2>Manual Policy Settings &amp; Rule Editor (Zero-Downtime Persist)</h2>
+        <div class="row-actions">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="addEmptyRule()">+ Add Rule</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="saveManualPolicy()">Save &amp; Activate Policy</button>
+        </div>
+      </div>
+
+      <div id="policy-save-msg"></div>
+
+      <div class="form-grid">
+        <label>
+          <span>Policy Name</span>
+          <input id="pol-name" type="text" />
+        </label>
+        <label>
+          <span>Currency</span>
+          <input id="pol-currency" type="text" />
+        </label>
+        <label>
+          <span>Auto-Refund Max Amount</span>
+          <input id="pol-max-amount" type="number" step="0.01" />
+        </label>
+        <label>
+          <span>Cancellable Statuses (comma-sep)</span>
+          <input id="pol-cancel-statuses" type="text" />
+        </label>
+        <label>
+          <span>Refundable Statuses (comma-sep)</span>
+          <input id="pol-refund-statuses" type="text" />
+        </label>
+        <label>
+          <span>Default Deny Message</span>
+          <input id="pol-default-deny" type="text" />
+        </label>
+      </div>
+
+      <label class="stack" style="margin-top: 12px;">
+        <span>Raw Policy Document (indexed into vector chunks for <code>search_policy</code>)</span>
+        <textarea id="pol-raw-doc" rows="4"></textarea>
+      </label>
+
+      <h3 style="margin-top: 16px;">Structured Rules</h3>
+      <div id="rules-editor" class="rules-editor"></div>
+    </section>
+
+    <!-- Section 4: Version History & Rollback -->
+    <section class="panel panel-wide">
+      <div class="panel-header">
+        <h2>Policy Version History &amp; Rollback</h2>
+      </div>
+      <div id="versions-list"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+  let currentPolicy = {{ policy | tojson }};
+  let currentVersions = {{ versions | tojson }};
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text ?? '';
+    return div.innerHTML;
+  }
+
+  async function loadApprovals() {
+    const res = await fetch('/api/admin/approvals');
+    const data = await res.json();
+    const el = document.getElementById('approvals-container');
+    if (!data.approvals || data.approvals.length === 0) {
+      el.innerHTML = '<p class="muted">No refund records found.</p>';
+      return;
+    }
+    el.innerHTML = `
+      <table class="data-table">
+        <thead>
+          <tr><th>Order</th><th>Customer</th><th>SKU</th><th>Amount</th><th>Reason</th><th>Status</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          ${data.approvals.map(a => `
+            <tr>
+              <td><strong>${escapeHtml(a.order_id)}</strong></td>
+              <td>${escapeHtml(a.customer_name)}<br/><span class="small muted">${escapeHtml(a.customer_id)}</span></td>
+              <td>${escapeHtml(a.sku)}</td>
+              <td>₹${a.amount}${a.shipping_refunded > 0 ? `<br/><span class="small muted">(incl. ₹${a.shipping_refunded} ship)</span>` : ''}</td>
+              <td>${escapeHtml(a.reason_type)}</td>
+              <td><span class="status-pill status-${escapeHtml(a.status)}">${escapeHtml(a.status)}</span></td>
+              <td>
+                ${a.status === 'pending_approval' ? `
+                  <button class="btn btn-primary btn-xs" onclick="decideApproval(${a.id}, 'approve')">Approve</button>
+                  <button class="btn btn-outline btn-xs" onclick="decideApproval(${a.id}, 'reject')">Reject</button>
+                ` : `<span class="small muted">${escapeHtml(a.reviewed_by || 'auto')}</span>`}
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  async function decideApproval(id, decision) {
+    await fetch(`/api/admin/approvals/${id}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision }),
+    });
+    await loadApprovals();
+  }
+
+  function renderPolicyEditor(policy, versions) {
+    currentPolicy = policy;
+    currentVersions = versions || currentVersions;
+
+    const badge = document.getElementById('active-policy-badge');
+    badge.textContent = policy ? `Policy v${policy.version_number} (${policy.name})` : 'No Policy';
+
+    if (policy) {
+      document.getElementById('pol-name').value = policy.name || '';
+      document.getElementById('pol-currency').value = policy.settings.currency || 'INR';
+      document.getElementById('pol-max-amount').value = policy.settings.auto_refund_max_amount ?? 5000;
+      document.getElementById('pol-cancel-statuses').value = (policy.settings.cancellable_statuses || []).join(', ');
+      document.getElementById('pol-refund-statuses').value = (policy.settings.refundable_statuses || []).join(', ');
+      document.getElementById('pol-default-deny').value = policy.settings.default_deny_message || '';
+      document.getElementById('pol-raw-doc').value = policy.raw_document || '';
+      renderRulesRows(policy.rules || []);
+    } else {
+      renderRulesRows([]);
+    }
+    renderVersions(currentVersions);
+  }
+
+  function renderRulesRows(rules) {
+    const container = document.getElementById('rules-editor');
+    if (!rules.length) {
+      container.innerHTML = '<p class="muted">No rules defined yet. Click "+ Add Rule" or use the Policy Builder Agent above.</p>';
+      return;
+    }
+    container.innerHTML = rules.map((r, idx) => `
+      <div class="rule-card" data-rule-idx="${idx}">
+        <div class="rule-head">
+          <input class="rule-key" type="text" value="${escapeHtml(r.rule_key)}" placeholder="rule_key" />
+          <input class="rule-name" type="text" value="${escapeHtml(r.name)}" placeholder="Rule name" />
+          <select class="rule-scope">
+            <option value="cancel" ${r.action_scope === 'cancel' ? 'selected' : ''}>cancel</option>
+            <option value="refund_eligibility" ${r.action_scope === 'refund_eligibility' ? 'selected' : ''}>refund_eligibility</option>
+            <option value="refund_approval_gate" ${r.action_scope === 'refund_approval_gate' ? 'selected' : ''}>refund_approval_gate</option>
+          </select>
+          <input class="rule-priority" type="number" value="${r.priority}" title="Priority" style="width:80px;" />
+          <label class="inline-check"><input class="rule-enabled" type="checkbox" ${r.enabled ? 'checked' : ''} /> Enabled</label>
+          <button type="button" class="btn btn-outline btn-xs" onclick="removeRuleCard(${idx})">Delete</button>
+        </div>
+        <input class="rule-desc" type="text" value="${escapeHtml(r.description)}" placeholder="Description" />
+        <div class="rule-json-grid">
+          <label>
+            <span class="small muted">Conditions JSON</span>
+            <textarea class="rule-conditions" rows="3">${escapeHtml(JSON.stringify(r.conditions || [], null, 2))}</textarea>
+          </label>
+          <label>
+            <span class="small muted">Outcome JSON</span>
+            <textarea class="rule-outcome" rows="3">${escapeHtml(JSON.stringify(r.outcome || {}, null, 2))}</textarea>
+          </label>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function addEmptyRule() {
+    if (!currentPolicy) {
+      currentPolicy = { name: 'Custom Policy', raw_document: '', settings: { currency: 'INR', auto_refund_max_amount: 5000, cancellable_statuses: ['processing'], refundable_statuses: ['delivered'], default_deny_message: 'Denied.' }, rules: [] };
+    }
+    const rules = collectRulesFromDom(false);
+    rules.push({
+      rule_key: `custom_rule_${rules.length + 1}`,
+      name: 'New Custom Rule',
+      description: '',
+      action_scope: 'refund_eligibility',
+      priority: 50,
+      enabled: true,
+      conditions: [{ field: 'order.status', op: 'eq', value: 'delivered' }],
+      outcome: { decision: 'allow', include_shipping: false, amount_source: 'paid', refund_percent: 100, reason: 'Custom rule matched.' },
+    });
+    currentPolicy.rules = rules;
+    renderRulesRows(rules);
+  }
+
+  function removeRuleCard(idx) {
+    const rules = collectRulesFromDom(false);
+    rules.splice(idx, 1);
+    currentPolicy.rules = rules;
+    renderRulesRows(rules);
+  }
+
+  function collectRulesFromDom(strict = true) {
+    const cards = Array.from(document.querySelectorAll('.rule-card'));
+    return cards.map(card => ({
+      rule_key: card.querySelector('.rule-key').value.trim(),
+      name: card.querySelector('.rule-name').value.trim(),
+      description: card.querySelector('.rule-desc').value.trim(),
+      action_scope: card.querySelector('.rule-scope').value,
+      priority: parseInt(card.querySelector('.rule-priority').value || '100', 10),
+      enabled: card.querySelector('.rule-enabled').checked,
+      conditions: JSON.parse(card.querySelector('.rule-conditions').value || '[]'),
+      outcome: JSON.parse(card.querySelector('.rule-outcome').value || '{}'),
+    }));
+  }
+
+  async function saveManualPolicy() {
+    const msgEl = document.getElementById('policy-save-msg');
+    msgEl.innerHTML = '';
+    try {
+      const rules = collectRulesFromDom(true);
+      const payload = {
+        name: document.getElementById('pol-name').value.trim() || 'Custom Policy',
+        raw_document: document.getElementById('pol-raw-doc').value,
+        settings: {
+          currency: document.getElementById('pol-currency').value.trim() || 'INR',
+          auto_refund_max_amount: parseFloat(document.getElementById('pol-max-amount').value || '5000'),
+          cancellable_statuses: document.getElementById('pol-cancel-statuses').value.split(',').map(s => s.trim()).filter(Boolean),
+          refundable_statuses: document.getElementById('pol-refund-statuses').value.split(',').map(s => s.trim()).filter(Boolean),
+          default_deny_message: document.getElementById('pol-default-deny').value.trim() || 'Request denied.',
+        },
+        rules,
+        activate: true,
+      };
+      const res = await fetch('/api/admin/policy/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msgEl.innerHTML = `<div class="alert alert-error">${escapeHtml(data.detail || 'Save failed')}</div>`;
+      } else {
+        msgEl.innerHTML = `<div class="alert alert-ok">Saved and activated Policy v${data.active_policy.version_number} with zero downtime.</div>`;
+        renderPolicyEditor(data.active_policy, data.versions);
+      }
+    } catch (err) {
+      msgEl.innerHTML = `<div class="alert alert-error">Invalid JSON or input: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderVersions(versions) {
+    const el = document.getElementById('versions-list');
+    if (!versions || !versions.length) {
+      el.innerHTML = '<p class="muted">No policy versions yet.</p>';
+      return;
+    }
+    el.innerHTML = `
+      <table class="data-table">
+        <thead>
+          <tr><th>Version</th><th>Name</th><th>Source</th><th>Rules</th><th>Vector Chunks</th><th>Created</th><th>Status / Action</th></tr>
+        </thead>
+        <tbody>
+          ${versions.map(v => `
+            <tr>
+              <td><strong>v${v.version_number}</strong></td>
+              <td>${escapeHtml(v.name)}</td>
+              <td>${escapeHtml(v.source_type)}</td>
+              <td>${v.rule_count}</td>
+              <td>${v.chunk_count}</td>
+              <td class="small muted">${escapeHtml(v.created_at)}</td>
+              <td>
+                ${v.is_active ? '<span class="status-pill status-completed">Active</span>' : `<button class="btn btn-secondary btn-xs" onclick="activateVersion(${v.version_number})">Activate / Rollback</button>`}
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  async function activateVersion(versionNumber) {
+    const res = await fetch(`/api/admin/policy/versions/${versionNumber}/activate`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) renderPolicyEditor(data.active_policy, data.versions);
+  }
+
+  async function resetPolicyToBase() {
+    const res = await fetch('/api/admin/policy/reset-base', { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) renderPolicyEditor(data.active_policy, data.versions);
+  }
+
+  async function resetDemoOrders() {
+    const res = await fetch('/api/admin/reset-orders', { method: 'POST' });
+    if (res.ok) {
+      await loadApprovals();
+    }
+  }
+
+  function appendAdminMsg(role, content, traces = [], provider = '') {
+    const box = document.getElementById('admin-chat-messages');
+    const div = document.createElement('div');
+    div.className = `msg msg-${role}`;
+    const traceHtml = (traces && traces.length) ? `
+      <details class="trace-box">
+        <summary>Policy Builder Tools (${traces.length})</summary>
+        ${traces.map(t => `<div class="trace-step"><strong>${escapeHtml(t.tool_name)}</strong><pre>${escapeHtml(JSON.stringify(t, null, 2))}</pre></div>`).join('')}
+      </details>
+    ` : '';
+    div.innerHTML = `
+      <div class="msg-meta">${role === 'user' ? 'Admin' : 'Policy Builder Agent'}${provider ? ' · ' + escapeHtml(provider) : ''}</div>
+      <div class="msg-body">${escapeHtml(content).replace(/\n/g, '<br/>')}</div>
+      ${traceHtml}
+    `;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function loadAdminChat() {
+    const res = await fetch('/api/admin/policy/chat/history');
+    const data = await res.json();
+    const box = document.getElementById('admin-chat-messages');
+    box.innerHTML = '';
+    if (data.messages && data.messages.length) {
+      for (const m of data.messages) appendAdminMsg(m.role, m.content, m.traces || [], m.provider || '');
+    } else {
+      appendAdminMsg('assistant', 'Hello Admin! Upload a policy document or tell me what refund rules to create or modify.');
+    }
+  }
+
+  async function clearAdminChat() {
+    await fetch('/api/admin/policy/chat/clear', { method: 'POST' });
+    await loadAdminChat();
+  }
+
+  async function sendAdminChat(e) {
+    e.preventDefault();
+    const input = document.getElementById('admin-chat-input');
+    const btn = document.getElementById('admin-send-btn');
+    const text = input.value.trim();
+    if (!text) return;
+
+    appendAdminMsg('user', text);
+    input.value = '';
+    btn.disabled = true;
+    btn.textContent = 'Working...';
+
+    try {
+      const res = await fetch('/api/admin/policy/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        appendAdminMsg('assistant', `Error: ${data.detail || 'Failed'}`);
+      } else {
+        appendAdminMsg('assistant', data.reply, data.traces || [], data.provider || '');
+        if (data.active_policy) renderPolicyEditor(data.active_policy, data.versions);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send';
+    }
+  }
+
+  async function uploadPolicyDoc(e) {
+    e.preventDefault();
+    const fileInput = document.getElementById('policy-file');
+    const btn = document.getElementById('upload-btn');
+    if (!fileInput.files.length) return;
+
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    formData.append('activate', document.getElementById('upload-activate').checked ? 'true' : 'false');
+
+    btn.disabled = true;
+    btn.textContent = 'Building...';
+    try {
+      const res = await fetch('/api/admin/policy/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (!res.ok) {
+        appendAdminMsg('assistant', `Upload Error: ${data.detail || 'Failed'}`);
+      } else {
+        appendAdminMsg('assistant', `Uploaded policy processed:\n${data.reply}`, data.traces || []);
+        if (data.active_policy) renderPolicyEditor(data.active_policy, data.versions);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Upload & Build Policy';
+    }
+  }
+
+  loadApprovals();
+  renderPolicyEditor(currentPolicy, currentVersions);
+  loadAdminChat();
+</script>
+{% endblock %}

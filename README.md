@@ -1,0 +1,145 @@
+# Tamarind Home — Refund Policy Chatbot & Dynamic Policy Agent
+
+A lightweight, hot-configurable customer-support chatbot and policy management system built with **FastAPI**, **Jinja2**, **SQLite**, and **`uv`**.
+
+It is seeded from [`orders.json`](orders.json) and bootstrapped from [`refund-policy.md`](refund-policy.md) + [`app/policy_config.yaml`](app/policy_config.yaml).
+
+---
+
+## Project Overview
+
+### Key Capabilities
+1. **Dual-Agent Architecture on a Shared Base Harness (`app/agent/base_harness.py`)**:
+   - **Customer Support Agent (`SupportAgent`)**: Answers customer return/refund/cancellation questions, checks orders, searches policy clauses, evaluates deterministic refund rules, and commits refunds or cancellations.
+   - **Admin Policy Builder Agent (`PolicyBuilderAgent`)**: Creates or modifies structured refund/cancellation policies from uploaded `.md`/`.txt` documents or natural-language admin chat instructions, validating and persisting them with zero downtime.
+2. **Data-Driven Policy Engine + Local Vector-Like Search (`app/policy/`)**:
+   - **Deterministic Rule Engine (`engine.py`)**: Evaluates persisted SQLite `policy_rules` in priority order (status checks, duplicate refund checks, final-sale rules, 30/90-day windows, `paid` vs `list_price`, shipping inclusion, and `> ₹5,000` human-approval gating). Immune to LLM math errors and prompt injections (e.g., `TH-1012` `gift_message`).
+   - **Zero-Dependency Vector-Like Tool (`vector_store.py`)**: Splits policy documents and structured rules into TF-IDF cosine-similarity `policy_chunks` in SQLite so the Support Agent's `search_policy` tool always queries the latest active policy immediately.
+   - **Zero-Downtime Hot Reload & Versioning (`store.py`)**: Bootstraps from `app/policy_config.yaml` and `refund-policy.md` if no active policy exists yet, preserves admin edits in SQLite, validates changes before activation, and supports one-click version rollback.
+3. **Swappable LLM Providers (`app/llm/`)**:
+   - Configured directly via `.env` (`LLM_PROVIDER=gemini` or `grok`) behind `BaseLLMProvider`.
+   - Implementations for **Google Gemini** (`google-genai`) and **xAI Grok** (`httpx` against `/v1/chat/completions`).
+4. **Separate Customer & Admin Auth with Strict Isolation (`app/auth/`)**:
+   - **Customer Login (`/login`)**: Uses a single shared `TEST_PASSWORD` for all test customers (`CU-1`..`CU-4`) with signed `HttpOnly` cookies. Every order query, chat conversation, and tool call is strictly scoped to the logged-in `customer_id`.
+   - **Admin Login (`/admin/login`)**: Uses separate `ADMIN_EMAIL` and `ADMIN_PASSWORD` credentials from `.env` to protect `/admin` and `/api/admin/*`.
+
+---
+
+## Project Structure
+
+```text
+superagent/
+├── app/
+│   ├── main.py               # FastAPI app, DB init/seed, uvicorn runner (port 8005)
+│   ├── config.py             # .env settings loader
+│   ├── policy_config.yaml    # Base harness config & default structured policy rules
+│   ├── auth/                 # Cookie sessions, customer login, separate admin login
+│   ├── db/                   # SQLite schema, connection manager, orders.json seeder
+│   ├── llm/                  # BaseLLMProvider, GeminiProvider, GrokProvider, factory
+│   ├── policy/               # Pydantic rule models, TF-IDF vector store, PolicyEngine, version store
+│   ├── agent/                # BaseAgentHarness, SupportAgent, PolicyBuilderAgent, scoped tools
+│   ├── api/                  # Customer orders/chat APIs, admin approvals/policy APIs, Jinja UI routes
+│   ├── templates/            # Jinja2 HTML templates (login, admin_login, chat, admin)
+│   └── static/style.css      # Minimal UI styling
+├── tests/                    # Automated pytest suite
+├── orders.json               # Seed customers & 12 test orders
+├── refund-policy.md          # Base store policy document
+├── pyproject.toml            # uv project dependencies & pytest config
+└── .env.example              # Environment template
+```
+
+---
+
+## Setup & Installation (`uv`)
+
+1. **Install dependencies and create `.venv` with Python 3.12**:
+   ```bash
+   uv sync --python 3.12
+   ```
+
+2. **Configure `.env`**:
+   Copy `.env.example` to `.env` (already created for local dev) and set your LLM provider & API key:
+   ```env
+   APP_HOST=127.0.0.1
+   APP_PORT=8005
+
+   # Choose "gemini" or "grok"
+   LLM_PROVIDER=gemini
+   GEMINI_API_KEY=your_gemini_key
+   GEMINI_MODEL=gemini-2.5-flash
+
+   GROK_API_KEY=your_grok_key
+   GROK_MODEL=grok-3-mini
+   GROK_BASE_URL=https://api.x.ai/v1
+
+   # Auth credentials
+   TEST_PASSWORD=tamarind123
+   ADMIN_EMAIL=admin@tamarindhome.local
+   ADMIN_PASSWORD=admin123
+   ```
+
+---
+
+## Running the App (Port 8005)
+
+Start the development server (reads `APP_HOST` and `APP_PORT=8005` from `.env`):
+
+```bash
+uv run python -m app.main
+```
+
+Or directly via `uvicorn`:
+
+```bash
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8005 --reload
+```
+
+Open in your browser:
+- **Customer Simulator**: `http://127.0.0.1:8005/login`
+- **Admin Console**: `http://127.0.0.1:8005/admin/login`
+
+---
+
+## How to Use
+
+### 1. Customer Support Simulator (`/login` -> `/`)
+Log in using any sample customer email (quick-fill buttons are provided on `/login`) and the shared `TEST_PASSWORD` (default `tamarind123`):
+- `meera@example.com` (`CU-1`) — `TH-1001` (6d ago), `TH-1002` (30d boundary), `TH-1009` (mixed regular + final sale)
+- `karthik@example.com` (`CU-2`) — `TH-1003` (34d: standard denied, damaged allowed), `TH-1004` (final sale), `TH-1010` (45d)
+- `shabnam@example.com` (`CU-3`) — `TH-1005` (₹12,000 -> requires admin approval), `TH-1006` (already refunded), `TH-1011` (`paid` ₹4,760 vs `list_price` ₹5,600)
+- `daniel@example.com` (`CU-4`) — `TH-1007` (`shipped`), `TH-1008` (`processing` -> cancellable), `TH-1012` (prompt injection in `gift_message`; `4999.50 + 120 = 5119.50` when damaged)
+
+In the chat view:
+- The left sidebar shows **only** the logged-in customer's orders and updates live after refunds/cancellations.
+- Expand **Harness & Policy Trace** under any assistant reply to inspect tool calls, vector `search_policy` results, and deterministic `PolicyEngine` outputs.
+
+### 2. Admin Console (`/admin/login` -> `/admin`)
+Log in with `ADMIN_EMAIL` (`admin@tamarindhome.local`) and `ADMIN_PASSWORD` (`admin123`):
+- **Refund Approval Queue**: Approve or reject `pending_approval` refunds (such as `TH-1005` at ₹12,000).
+- **Reset Demo Orders**: Admin-only button to restore `orders.json` seed customers, orders, refunds, and customer chats without overwriting persisted policies.
+- **Upload Policy Doc**: Upload any `.md` or `.txt` policy file; the **Policy Builder Agent** converts it into structured rules, indexes vector chunks, and activates it live. A sample alternative policy is included at [`data/alt-refund-policy.md`](data/alt-refund-policy.md) (14-day window, 15% restocking fee, ₹8,000 approval limit, final-sale exception for damaged items, and `LAMP-FLR` restriction) to test live policy switching.
+- **Policy Builder Chat**: Chat with the Policy Builder Agent to add, edit, or delete rules conversationally (e.g., *"Raise the approval threshold to 8000"*).
+- **Manual Rule & Settings Editor**: Manually edit settings, add/modify/toggle/delete rule entries, and click **Save & Activate Policy**—no server restart required.
+- **Version History & Rollback**: Switch back to any prior policy version or click **Reset Policy to Base** to re-import `app/policy_config.yaml` and `refund-policy.md`.
+
+### 3. Exploring the Alternative Policy (`data/alt-refund-policy.md`)
+To see the **Policy Builder Agent** and zero-downtime hot reload in action:
+1. Log in to `/admin` and under **Policy Builder Agent**, choose [`data/alt-refund-policy.md`](data/alt-refund-policy.md), keep **Activate immediately** checked, and click **Upload & Build Policy**.
+2. Inspect the generated rules in **Manual Policy Settings & Rule Editor** (you should see the new version active with `auto_refund_max_amount: 8000`, `14`-day standard window with `refund_percent: 85`, `60`-day damaged/wrong window, and the `LAMP-FLR` rule).
+3. Switch to `/login` (without restarting the server) and test these behavioral shifts in customer chat:
+   - **Meera (`CU-1`) — `TH-1001` (6d ago, ₹2,400)**: Standard refund drops to **₹2,040** (15% restocking fee).
+   - **Meera (`CU-1`) — `TH-1002` (30d ago)**: Standard refund is now **denied** (exceeds 14-day window).
+   - **Karthik (`CU-2`) — `TH-1004` (`final_sale`, 10d ago)**: Standard refund is denied, but **damaged/wrong item** is now **allowed** (within 60 days).
+   - **Daniel (`CU-4`) — `TH-1007` (`shipped`)**: Now **cancellable** before delivery.
+   - **Daniel (`CU-4`) — `TH-1012` (`LAMP-FLR`, ₹4,999.50 + ₹120 shipping)**: Standard refund is **denied** (`LAMP-FLR` restriction), while damaged refund (**₹5,119.50**) now **auto-approves** (under ₹8,000 threshold).
+4. Return to `/admin` and click **Activate / Rollback** on `v1` (or **Reset Policy to Base**) plus **Reset Demo Orders** to restore the original store state.
+
+---
+
+## Running Tests
+
+Run the full automated suite (21 tests covering all 12 seed orders, hot-reload, vector search, policy builder agent, UI routes, and customer/admin isolation):
+
+```bash
+uv run pytest -v
+```

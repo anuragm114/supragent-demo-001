@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Customer Login — Tamarind Home{% endblock %}
+{% block body %}
+<div class="auth-wrapper">
+  <div class="auth-card">
+    <div class="brand">Tamarind Home</div>
+    <h1>Customer Simulator Login</h1>
+    <p class="muted">Sign in as any sample customer using the shared test password to test isolated order and refund chats.</p>
+
+    {% if error %}
+      <div class="alert alert-error">{{ error }}</div>
+    {% endif %}
+
+    <div class="quick-pick">
+      <div class="quick-label">Quick-fill Customer:</div>
+      <div class="chip-group">
+        {% for c in customers %}
+          <button type="button" class="chip" onclick="document.getElementById('email').value='{{ c.email }}'">
+            {{ c.id }} · {{ c.name }}
+          </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <form method="post" action="/login" class="stack">
+      <label>
+        <span>Customer Email</span>
+        <input id="email" name="email" type="email" required placeholder="meera@example.com" />
+      </label>
+      <label>
+        <span>Shared Test Password</span>
+        <input id="password" name="password" type="password" required placeholder="Enter test password" />
+      </label>
+      <button type="submit" class="btn btn-primary">Sign In as Customer</button>
+    </form>
+
+    <div class="auth-footer">
+      <a href="/admin/login">Admin Console Login &rarr;</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

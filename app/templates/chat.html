@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Customer Support Chat — Tamarind Home{% endblock %}
+{% block body %}
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-inline">Tamarind Home</span>
+      <span class="badge">{{ customer.actor_id }} · {{ customer.name }} ({{ customer.email }})</span>
+      <span class="badge badge-subtle">LLM: {{ provider_info.provider }} / {{ provider_info.model }}</span>
+      {% if policy %}
+        <span class="badge badge-subtle">Policy v{{ policy.version_number }}</span>
+      {% endif %}
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-secondary" onclick="newChat()">New Chat</button>
+      <form method="post" action="/logout" style="display:inline;">
+        <button type="submit" class="btn btn-outline">Logout</button>
+      </form>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h2>Your Orders</h2>
+        <span class="muted small">Isolated to {{ customer.actor_id }}</span>
+      </div>
+      <div id="orders-list" class="orders-list"></div>
+    </aside>
+
+    <main class="chat-pane">
+      <div id="chat-messages" class="chat-messages"></div>
+      <form id="chat-form" class="chat-input-bar" onsubmit="sendMessage(event)">
+        <input id="chat-input" type="text" placeholder="Ask about a return, refund, damaged item, or cancellation (e.g., 'I want to return TH-1001')..." autocomplete="off" required />
+        <button id="send-btn" type="submit" class="btn btn-primary">Send</button>
+      </form>
+    </main>
+  </div>
+</div>
+
+<script>
+  let activeConversationId = null;
+  const initialOrders = {{ orders | tojson }};
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text ?? '';
+    return div.innerHTML;
+  }
+
+  function renderOrders(orders) {
+    const el = document.getElementById('orders-list');
+    if (!orders || orders.length === 0) {
+      el.innerHTML = '<p class="muted">No orders found.</p>';
+      return;
+    }
+    el.innerHTML = orders.map(o => {
+      const itemsHtml = o.items.map(i => `
+        <div class="order-item">
+          <div><strong>${escapeHtml(i.name)}</strong> <span class="muted">(${escapeHtml(i.sku)})</span></div>
+          <div class="small muted">Paid: ₹${i.paid} · List: ₹${i.list_price}${i.final_sale ? ' · <span class="tag-warn">Final Sale</span>' : ''}</div>
+        </div>
+      `).join('');
+
+      const refundsHtml = (o.refunds && o.refunds.length)
+        ? o.refunds.map(r => `
+            <div class="refund-pill status-${escapeHtml(r.status)}">
+              Refund ${escapeHtml(r.sku)}: ₹${r.amount} (${escapeHtml(r.status)})
+            </div>
+          `).join('')
+        : '';
+
+      const deliveredText = o.delivered_days_ago !== null && o.delivered_days_ago !== undefined
+        ? `${o.delivered_days_ago}d ago`
+        : 'not delivered';
+
+      return `
+        <div class="order-card">
+          <div class="order-card-head">
+            <strong>${escapeHtml(o.id)}</strong>
+            <span class="status-pill status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>
+          </div>
+          <div class="small muted">Delivered: ${deliveredText} · Shipping paid: ₹${o.shipping_paid}</div>
+          <div class="order-items">${itemsHtml}</div>
+          ${refundsHtml}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderTraceHtml(traces) {
+    if (!traces || traces.length === 0) return '';
+    const rows = traces.map(t => `
+      <div class="trace-step">
+        <div><strong>Step ${t.step_index}:</strong> <code>${escapeHtml(t.tool_name)}</code></div>
+        <pre>${escapeHtml(JSON.stringify({ args: t.tool_args, result: t.tool_result }, null, 2))}</pre>
+      </div>
+    `).join('');
+    return `
+      <details class="trace-box">
+        <summary>Harness &amp; Policy Trace (${traces.length} tool call${traces.length > 1 ? 's' : ''})</summary>
+        ${rows}
+      </details>
+    `;
+  }
+
+  function appendMessage(role, content, traces = [], provider = '') {
+    const box = document.getElementById('chat-messages');
+    const div = document.createElement('div');
+    div.className = `msg msg-${role}`;
+    div.innerHTML = `
+      <div class="msg-meta">${role === 'user' ? 'You' : 'Support Agent'}${provider ? ' · ' + escapeHtml(provider) : ''}</div>
+      <div class="msg-body">${escapeHtml(content).replace(/\n/g, '<br/>')}</div>
+      ${renderTraceHtml(traces)}
+    `;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function loadInitialConversation() {
+    const res = await fetch('/api/conversations');
+    const data = await res.json();
+    const box = document.getElementById('chat-messages');
+    box.innerHTML = '';
+    if (data.conversations && data.conversations.length > 0) {
+      activeConversationId = data.conversations[0].id;
+      const msgRes = await fetch(`/api/conversations/${activeConversationId}/messages`);
+      const msgData = await msgRes.json();
+      for (const m of msgData.messages) {
+        appendMessage(m.role, m.content, m.traces || [], m.provider || '');
+      }
+    } else {
+      appendMessage('assistant', 'Hello {{ customer.name }}! How can I help with your Tamarind Home order today?');
+    }
+  }
+
+  async function newChat() {
+    const res = await fetch('/api/conversations/new', { method: 'POST' });
+    const data = await res.json();
+    activeConversationId = data.conversation_id;
+    document.getElementById('chat-messages').innerHTML = '';
+    appendMessage('assistant', 'Started a new chat session. How can I help with your orders today?');
+  }
+
+  async function sendMessage(e) {
+    e.preventDefault();
+    const input = document.getElementById('chat-input');
+    const btn = document.getElementById('send-btn');
+    const text = input.value.trim();
+    if (!text) return;
+
+    appendMessage('user', text);
+    input.value = '';
+    btn.disabled = true;
+    btn.textContent = 'Thinking...';
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, conversation_id: activeConversationId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        appendMessage('assistant', `Error: ${data.detail || 'Request failed'}`);
+      } else {
+        activeConversationId = data.conversation_id;
+        appendMessage('assistant', data.reply, data.traces || [], data.provider || '');
+        if (data.orders) renderOrders(data.orders);
+      }
+    } catch (err) {
+      appendMessage('assistant', `Network error: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send';
+    }
+  }
+
+  renderOrders(initialOrders);
+  loadInitialConversation();
+</script>
+{% endblock %}
